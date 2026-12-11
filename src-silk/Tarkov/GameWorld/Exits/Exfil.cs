@@ -179,15 +179,62 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Exits
         {
             try
             {
-                if (!Memory.TryReadPtrChain(baseAddr, UnityOffsets.TransformChain, out var transformInternal, false))
+                // Chain stops at the Transform component; the native
+                // TransformAccess is resolved/validated separately (component+0x10, else component itself).
+                var chain = UnityOffsets.TransformChain[..^1];
+                if (!Memory.TryReadPtrChain(baseAddr, chain, out var transformComponent, false))
+                {
+                    LogChain(baseAddr);
                     return Vector3.Zero;
+                }
 
-                return ReadTransformPosition(transformInternal);
-            }
-            catch
-            {
+                Memory.TryReadPtr(transformComponent + UnityOffsets.Comp_ObjectClass, out var native, false);
+                bool nativeOk = IsNativeTransform(native);
+                if (nativeOk)
+                {
+                    var p = ReadTransformPosition(native);
+                    if (p != Vector3.Zero)
+                        return p;
+                }
+
+                bool compOk = IsNativeTransform(transformComponent);
+                Log.WriteLine($"[Exfil] 0x{baseAddr:X} transform diag: component=0x{transformComponent:X} comp+0x10=0x{native:X} nativeOk={nativeOk} componentIsNative={compOk}");
+                if (compOk)
+                    return ReadTransformPosition(transformComponent);
+
                 return Vector3.Zero;
             }
+            catch (Exception ex)
+            {
+                Log.WriteLine($"[Exfil] 0x{baseAddr:X} ReadPosition exception: {ex.Message}");
+                return Vector3.Zero;
+            }
+        }
+
+        private static void LogChain(ulong baseAddr)
+        {
+            var offs = UnityOffsets.TransformChain[..^1];
+            ulong cur = baseAddr;
+            var sb = new System.Text.StringBuilder($"[Exfil] 0x{baseAddr:X} chain failed:");
+            foreach (var o in offs)
+            {
+                bool ok = Memory.TryReadPtr(cur + o, out var next, false);
+                sb.Append($" +0x{o:X}->0x{next:X}{(ok ? "" : "(FAIL)")}");
+                if (!ok || next == 0) break;
+                cur = next;
+            }
+            Log.WriteLine(sb.ToString());
+        }
+
+        private static bool IsNativeTransform(ulong candidate)
+        {
+            if (!Utils.IsValidVirtualAddress(candidate))
+                return false;
+            if (!Memory.TryReadValue<ulong>(candidate + TransformAccess.HierarchyOffset, out var hierarchy, false) ||
+                !Utils.IsValidVirtualAddress(hierarchy))
+                return false;
+            return Memory.TryReadValue<int>(candidate + TransformAccess.IndexOffset, out var index, false) &&
+                   index >= 0 && index < 150_000;
         }
 
         /// <summary>

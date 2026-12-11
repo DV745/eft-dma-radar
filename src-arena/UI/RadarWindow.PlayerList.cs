@@ -153,6 +153,11 @@ namespace eft_dma_radar.Arena.UI
                         {
                             ImGui.TextColored(_plColorLocal, "You");
                         }
+                        else if (p.IsAI)
+                        {
+                            // AI have no armband, so they belong to neither team.
+                            ImGui.TextColored(_plColorDim, "--");
+                        }
                         else if (p.Type == PlayerType.Teammate)
                         {
                             ImGui.TextColored(_plColorTeammate, "Blue");

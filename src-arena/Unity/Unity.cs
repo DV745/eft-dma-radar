@@ -23,17 +23,15 @@ namespace eft_dma_radar.Arena.Unity
             Comp_ObjectClass,
             0x10,
         ];
-        public const uint GomFallback = 0x21A4450;
-        public const uint AllCameras  = 0x1DA70C0;
+        public const uint GomFallback = 0x1DF3B70;
+        public const uint AllCameras  = 0x1DA60C0;
         public static class ObjectClass { public const uint MonoBehaviourOffset = 0x10; }
         public static class Camera
         {
-            // Arena Unity 6000.3.6.1f fallbacks (sig-scan still runs first):
-            //   ViewMatrix: Camera::GetWorldToCameraMatrix body -> `lea rax, [rcx+88h]`
-            //   FOV:        Camera_CUSTOM_GetGateFittedFieldOfView -> 2nd movss `[rcx+188h]`
-            public static uint ViewMatrix = 0x90;
-            public static uint FOV = 0x190;
-            public static uint AspectRatio = 0x4F0;
+            // Latest MeatyArena arena-offsets.json fallbacks (sig-scans still run first).
+            public static uint ViewMatrix = 0x88;
+            public static uint FOV = 0x188;
+            public static uint AspectRatio = 0x4F8;
             public const uint DerefIsAddedOffset = 0x35;
         }
         public static class List { public const uint ArrOffset = 0x10; public const uint ArrStartOffset = 0x20; }

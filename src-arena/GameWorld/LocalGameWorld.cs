@@ -130,11 +130,16 @@ namespace eft_dma_radar.Arena.GameWorld
                     }
 
                     // Validate RegisteredPlayers list has at least 1 entry
+                    int regCount = 0;
                     if (!Memory.TryReadPtr(gameWorld + registeredPlayersOffset, out var regPlayersList, false)
                         || !regPlayersList.IsValidVirtualAddress()
-                        || !Memory.TryReadValue<int>(regPlayersList + eft_dma_radar.Arena.Unity.Collections.MemList<ulong>.CountOffset, out var regCount, false)
-                        || regCount < 1)
+                        || !Memory.TryReadValue<int>(regPlayersList + eft_dma_radar.Arena.Unity.Collections.MemList<ulong>.CountOffset, out regCount, false)
+                        || regCount < 1 || regCount > 64)
                     {
+                        // A garbage count means the offset/list layout is stale, not that the match is loading.
+                        if (regCount < 0 || regCount > 64)
+                            RepairGameWorldOffsets(gameWorld);
+
                         Log.WriteRateLimited(AppLogLevel.Info, "gw_no_players", TimeSpan.FromSeconds(5),
                             $"[LocalGameWorld] @ 0x{gameWorld:X} — RegisteredPlayers not ready yet");
                         Thread.Sleep(500);
@@ -445,17 +450,79 @@ namespace eft_dma_radar.Arena.GameWorld
 
             if (!Memory.TryReadValue<ulong>(klassPtr + SDK.Offsets.Il2CppClass.StaticFields, out var staticFields)
                 || !staticFields.IsValidVirtualAddress())
+            {
+                // Static fields not ready (or class pointer stale) — re-resolve next time.
+                _cachedGamePlayerOwnerKlass = 0;
                 return false;
+            }
 
+            // MyPlayer chain failures (death/respawn) keep the cached class for quick recovery.
             if (!Memory.TryReadPtr(staticFields + SDK.Offsets.GamePlayerOwner._myPlayer, out var myPlayer)
                 || !myPlayer.IsValidVirtualAddress())
                 return false;
 
-            if (!Memory.TryReadPtr(myPlayer + SDK.Offsets.Player.GameWorld, out gameWorld)
-                || !gameWorld.IsValidVirtualAddress())
+            if (TryReadGameWorld(myPlayer, out gameWorld))
+                return true;
+
+            // Player.GameWorld isn't in the dumper schema, so a game update can leave it stale.
+            if (RepairPlayerGameWorldOffset(myPlayer) && TryReadGameWorld(myPlayer, out gameWorld))
+                return true;
+
+            gameWorld = 0;
+            return false;
+        }
+
+        private static bool TryReadGameWorld(ulong myPlayer, out ulong gameWorld)
+        {
+            return Memory.TryReadPtr(myPlayer + SDK.Offsets.Player.GameWorld, out gameWorld)
+                && gameWorld.IsValidVirtualAddress()
+                && Il2CppDumper.IsInstanceOfSuffix(gameWorld, "GameWorld");
+        }
+
+        private static bool RepairPlayerGameWorldOffset(ulong myPlayer)
+        {
+            if (!Il2CppDumper.TryFindInstanceFieldOffset(myPlayer, out var offset,
+                    "<GameWorld>k__BackingField", "GameWorld", "_gameWorld")
+                || offset == SDK.Offsets.Player.GameWorld)
                 return false;
 
+            Log.WriteLine($"[IL2CPP] Player.GameWorld offset repaired: 0x{SDK.Offsets.Player.GameWorld:X} -> 0x{offset:X}");
+            SDK.Offsets.Player.GameWorld = offset;
             return true;
+        }
+
+        private static ulong _repairedGameWorldBase;
+
+        /// <summary>
+        /// Re-resolves the GameWorld field offsets from IL2CPP metadata when the RegisteredPlayers
+        /// list is unreadable. Runs once per GameWorld instance; also dumps the class for diagnostics.
+        /// </summary>
+        private static void RepairGameWorldOffsets(ulong gameWorld)
+        {
+            if (_repairedGameWorldBase == gameWorld)
+                return;
+            _repairedGameWorldBase = gameWorld;
+
+            if (Il2CppDumper.TryFindInstanceFieldOffset(gameWorld, out var rp, "RegisteredPlayers", "<RegisteredPlayers>k__BackingField")
+                && rp != SDK.Offsets.ClientLocalGameWorld.RegisteredPlayers)
+            {
+                Log.WriteLine($"[IL2CPP] GameWorld.RegisteredPlayers offset repaired: 0x{SDK.Offsets.ClientLocalGameWorld.RegisteredPlayers:X} -> 0x{rp:X}");
+                SDK.Offsets.ClientLocalGameWorld.RegisteredPlayers = rp;
+            }
+            if (Il2CppDumper.TryFindInstanceFieldOffset(gameWorld, out var mp, "MainPlayer", "<MainPlayer>k__BackingField")
+                && mp != SDK.Offsets.ClientLocalGameWorld.MainPlayer)
+            {
+                Log.WriteLine($"[IL2CPP] GameWorld.MainPlayer offset repaired: 0x{SDK.Offsets.ClientLocalGameWorld.MainPlayer:X} -> 0x{mp:X}");
+                SDK.Offsets.ClientLocalGameWorld.MainPlayer = mp;
+            }
+            if (Il2CppDumper.TryFindInstanceFieldOffset(gameWorld, out var loc, "<LocationId>k__BackingField", "LocationId")
+                && loc != SDK.Offsets.ClientLocalGameWorld.LocationId)
+            {
+                Log.WriteLine($"[IL2CPP] GameWorld.LocationId offset repaired: 0x{SDK.Offsets.ClientLocalGameWorld.LocationId:X} -> 0x{loc:X}");
+                SDK.Offsets.ClientLocalGameWorld.LocationId = loc;
+            }
+
+            Il2CppDumper.DumpClassFields(gameWorld, "GameWorld (RegisteredPlayers unreadable)");
         }
 
         /// <summary>
@@ -473,9 +540,14 @@ namespace eft_dma_radar.Arena.GameWorld
 
             // Fast path: cached TypeIndex
             var typeIndex = SDK.Offsets.Special.GamePlayerOwner_TypeIndex;
+            // A stale index (game update) would otherwise silently return the wrong class.
             if (typeIndex != 0
                 && Memory.TryReadValue<ulong>(tablePtr + (ulong)typeIndex * 8, out var cached)
-                && cached.IsValidVirtualAddress())
+                && cached.IsValidVirtualAddress()
+                && Memory.TryReadValue<ulong>(cached + SDK.Offsets.Il2CppClass.Name, out var cachedNamePtr)
+                && cachedNamePtr.IsValidVirtualAddress()
+                && Memory.TryReadString(cachedNamePtr, out var cachedName, 64, useCache: false)
+                && cachedName == "GamePlayerOwner")
                 return cached;
 
             // Scan TypeInfoTable for class named "GamePlayerOwner"

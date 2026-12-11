@@ -621,6 +621,12 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
                 M("get_Instance", "GetInstance_RVA"),
             ], cs: "EFTCameraManager"),
 
+            // CameraManagerMono → EFTCameraManager (Unity 6 build)
+            C("CameraManagerMono", [
+                F("_opticCameraManager", "OpticCameraManager"),
+                F("<Camera>k__BackingField", "Camera"),
+            ], cs: "EFTCameraManager"),
+
             // SightComponent
             C("SightComponent", [
                 F("_template"), F("ScopesSelectedModes"), F("SelectedScope"), F("ScopeZoomValue"),

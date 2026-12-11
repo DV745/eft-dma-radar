@@ -248,13 +248,20 @@ namespace eft_dma_radar.Arena.Unity.IL2CPP
                 }
                 else
                 {
-                    if (!nameLookup.TryGetValue(sc.Il2CppName, out klassPtr))
+                    // Class names may list '|'-separated alternatives; the first one present wins.
+                    klassPtr = 0;
+                    string? hitName = null;
+                    foreach (var alt in sc.Il2CppName.Split('|'))
+                    {
+                        if (nameLookup.TryGetValue(alt, out klassPtr)) { hitName = alt; break; }
+                    }
+                    if (hitName is null)
                     {
                         Log.WriteLine($"[Il2CppDumper] SKIP '{sc.Il2CppName}': not found in type table.");
                         classesSkipped++;
                         continue;
                     }
-                    resolvedVia = $"name=\"{sc.Il2CppName}\"";
+                    resolvedVia = $"name=\"{hitName}\"";
                 }
 
                 var nestedType = offsetsType.GetNestedType(sc.CsName, BindingFlags.Public | BindingFlags.NonPublic);
@@ -284,10 +291,8 @@ namespace eft_dma_radar.Arena.Unity.IL2CPP
                     }
                     else
                     {
-                        if (!fieldMap.TryGetValue(sf.Il2CppName, out var offset))
+                        if (!TryGetFieldOffset(fieldMap, sf.Il2CppName, out var offset))
                         {
-                            var alt = FlipBackingFieldConvention(sf.Il2CppName);
-                            if (alt is null || !fieldMap.TryGetValue(alt, out offset))
                             {
                                 Log.WriteLine($"[Il2CppDumper] WARN: field '{sf.Il2CppName}' not found in '{sc.CsName}' â€” using fallback.");
                                 fallback++;
@@ -309,6 +314,64 @@ namespace eft_dma_radar.Arena.Unity.IL2CPP
             _dumped = true;
             SaveCache();
         }
+
+        #region Runtime field lookup
+
+        // Field names may list '|'-separated alternatives; each is also tried with the flipped
+        // backing-field convention.
+        private static bool TryGetFieldOffset(Dictionary<string, int> fieldMap, string names, out int offset)
+        {
+            foreach (var n in names.Split('|'))
+            {
+                if (fieldMap.TryGetValue(n, out offset)) return true;
+                var alt = FlipBackingFieldConvention(n);
+                if (alt is not null && fieldMap.TryGetValue(alt, out offset)) return true;
+            }
+            offset = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// True when the object's class, or any parent class, has a name ending with <paramref name="classNameSuffix"/>.
+        /// </summary>
+        internal static bool IsInstanceOfSuffix(ulong objectAddress, string classNameSuffix)
+        {
+            var klass = ReadPtr(objectAddress);
+            for (int depth = 0; depth < 32 && ArenaUtils.IsValidVirtualAddress(klass); depth++)
+            {
+                var name = ReadStr(ReadPtr(klass + K_Name));
+                if (name is not null && name.EndsWith(classNameSuffix, StringComparison.Ordinal))
+                    return true;
+                klass = ReadPtr(klass + SDK.Offsets.Il2CppClass.Parent);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Finds the instance-field offset for the first matching name by walking the object's
+        /// class hierarchy (most-derived first). Used to repair offsets that went stale after a game update.
+        /// </summary>
+        internal static bool TryFindInstanceFieldOffset(ulong objectAddress, out uint offset, params string[] names)
+        {
+            offset = 0;
+            var klass = ReadPtr(objectAddress);
+            for (int depth = 0; depth < 32 && ArenaUtils.IsValidVirtualAddress(klass); depth++)
+            {
+                var fields = ReadClassFields(klass);
+                foreach (var n in names)
+                {
+                    if (fields.TryGetValue(n, out var o) && o > 0)
+                    {
+                        offset = (uint)o;
+                        return true;
+                    }
+                }
+                klass = ReadPtr(klass + SDK.Offsets.Il2CppClass.Parent);
+            }
+            return false;
+        }
+
+        #endregion
 
         #region DumpClassFields
 

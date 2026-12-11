@@ -275,7 +275,7 @@ namespace eft_dma_radar.Arena.UI
                 float ty = sp.Y - r;
 
                 // Name line
-                string nameLabel = Config.ShowTeamTag
+                string nameLabel = Config.ShowTeamTag && !p.IsAI
                     ? (p.Type == PlayerType.Teammate ? $"{p.Name} [Blue]" : $"{p.Name} [Red]")
                     : p.Name;
 

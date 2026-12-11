@@ -22,6 +22,9 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
         /// </summary>
         public bool IsPickedUp { get; init; }
 
+        /// <summary>Address of the game-side loot object; identifies this item across refreshes.</summary>
+        public ulong InteractiveClass { get; init; }
+
         // Cached label to avoid per-frame string allocation
         private string? _cachedLabel;
         private int _cachedLabelKey = int.MinValue;

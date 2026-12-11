@@ -238,7 +238,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
         private static (ulong LastActive, ulong ActiveNodes) ProbeGom(ulong gomAddress)
         {
             if (!Mem.IsValidVirtualAddress(gomAddress)) return (0, 0);
-            (uint Last, uint Active)[] candidates = { (0x20, 0x28), (0x28, 0x30) };
+            (uint Last, uint Active)[] candidates = { (0x18, 0x20), (0x20, 0x28), (0x28, 0x30) };
             foreach (var (lastOff, activeOff) in candidates)
             {
                 if (!Mem.TryReadPtr(gomAddress + lastOff, out var last, false)) continue;
@@ -1690,7 +1690,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
                         // Fallback: walk the chain manually (oc → +0x0 → +0x10 → ASCII)
                         if (!Mem.TryReadPtr(oc, out var klass, true)) continue;
                         if (!Mem.IsValidVirtualAddress(klass)) continue;
-                        if (!Mem.TryReadValue<ulong>(klass + 0x10, out var knp, true)) continue;
+                        if (!Mem.TryReadValue<ulong>(klass + SDK.Offsets.Il2CppClass.Name, out var knp, true)) continue;
                         if (!Mem.IsValidVirtualAddress(knp)) continue;
                         if (!Mem.TryReadBuffer<byte>(knp, ocBuf, true)) continue;
                         int len = 0;
@@ -2588,7 +2588,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
                     Mem.IsValidVirtualAddress(oc) &&
                     Mem.TryReadValue<ulong>(oc, out var klass) &&
                     Mem.IsValidVirtualAddress(klass) &&
-                    Mem.TryReadValue<ulong>(klass + 0x10, out var knamePtr) &&
+                    Mem.TryReadValue<ulong>(klass + SDK.Offsets.Il2CppClass.Name, out var knamePtr) &&
                     Mem.IsValidVirtualAddress(knamePtr))
                 {
                     Span<byte> kb = stackalloc byte[64];

@@ -37,7 +37,7 @@ namespace eft_dma_radar.Arena.GameWorld
         // first-chance BadPtr/Vmm exceptions are recoverable. Keeping the entry around for a
         // few extra ticks lets the next tick re-confirm the player instead of churning
         // remove â†’ re-discover (which makes them disappear from the overlay for ~1s+).
-        private const int MissingTicksBeforeRemoval = 30; // ~3s
+        private const int MissingTicksBeforeRemoval = 40; // ~4s
 
         #endregion
 
@@ -560,7 +560,7 @@ namespace eft_dma_radar.Arena.GameWorld
         private static void ScheduleTeamIdRetry(Player p, long nowTick)
         {
             int streak = Math.Min(++p.TeamIdFailStreak, 10);
-            long delayMs = Math.Min(150L << Math.Min(streak, 5), 5_000L); // 150ms .. 5s
+            long delayMs = Math.Min(100L << Math.Min(streak - 1, 5), 5_000L); // 100ms .. 3.2s, capped at 5s
             p.NextTeamIdTick = nowTick + delayMs;
         }
 

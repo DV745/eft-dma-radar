@@ -60,13 +60,87 @@ namespace eft_dma_radar.Arena.Unity.IL2CPP
 
             // ── ObservedPlayerView (Arena players) ───────────────────────────
             C("EFT.NextObservedPlayer.ObservedPlayerView", [
+                F("<ObservedPlayerController>k__BackingField", "ObservedPlayerController"),
                 F("<NickName>k__BackingField", "NickName"),
                 F("<Side>k__BackingField", "Side"),
                 F("<IsAI>k__BackingField", "IsAI"),
+                F("<ProfileId>k__BackingField", "ProfileId"),
+                F("<PlayerBody>k__BackingField", "PlayerBody"),
+                F("_playerLookRaycastTransform"),
             ], cs: "ObservedPlayerView"),
+
+            C("EFT.NextObservedPlayer.ObservedPlayerMovementController", [
+                F("<ObservedPlayerStateContext>k__BackingField", "StateContext"),
+            ], cs: "ObservedMovementController"),
+
+            // Rotation metadata is obscured on some builds; the 0x20 fallback is then kept.
+            C("EFT.NextObservedPlayer.ObservedPlayerStateContext", [
+                F("<Rotation>k__BackingField", "Rotation"),
+            ], cs: "ObservedPlayerStateContext"),
+
+            // ── EFT.Player (local player) — same fields MeatyArena re-resolves at runtime ──
+            C("EFT.Player", [
+                F("GameWorld|<GameWorld>k__BackingField", "GameWorld"),
+                F("<MovementContext>k__BackingField", "MovementContext"),
+                F("_playerLookRaycastTransform"),
+                F("_inventoryController|<_inventoryController>k__BackingField", "_inventoryController"),
+                F("_handsController|<HandsController>k__BackingField", "HandsController"),
+                F("<PlayerBones>k__BackingField|PlayerBones", "PlayerBones"),
+                F("<ProceduralWeaponAnimation>k__BackingField|ProceduralWeaponAnimation|_proceduralWeaponAnimation", "ProceduralWeaponAnimation"),
+            ], cs: "Player"),
+            C("EFT.MovementContext|MovementContext", [
+                F("_rotation"),
+            ], cs: "MovementContext"),
+            C("EFT.PlayerBody|PlayerBody", [
+                F("SkeletonRootJoint|<SkeletonRootJoint>k__BackingField", "SkeletonRootJoint"),
+            ], cs: "PlayerBody"),
+            C("Diz.Skinning.Skeleton|Skeleton", [
+                F("<_values>k__BackingField|_values", "_values"),
+            ], cs: "DizSkinningSkeleton"),
+
+            // ── Weapon / optic chain ──
+            C("EFT.Player.FirearmController|EFT.FirearmController|FirearmController", [
+                F("Firearms|_firearms", "Firearms"),
+                F("GunBaseTransform|<GunBaseTransform>k__BackingField", "GunBaseTransform"),
+                F("Fireport|<Fireport>k__BackingField", "Fireport"),
+            ], cs: "FirearmController"),
+            C("EFT.Firearms|Firearms", [
+                F("_fireport|Fireport|<Fireport>k__BackingField", "Fireport"),
+            ], cs: "Firearms"),
+            C("EFT.BifacialTransform|BifacialTransform", [
+                F("Original|<Original>k__BackingField", "Original"),
+            ], cs: "BifacialTransform"),
+            C("EFT.PlayerBones|PlayerBones", [
+                F("Fireport|<Fireport>k__BackingField", "Fireport"),
+            ], cs: "PlayerBones"),
+            C("EFT.Animations.ProceduralWeaponAnimation|ProceduralWeaponAnimation", [
+                F("HandsContainer|<HandsContainer>k__BackingField", "HandsContainer"),
+                F("_isAiming|IsAiming|<IsAiming>k__BackingField", "IsAiming"),
+                F("_optics|Optics|<Optics>k__BackingField", "Optics"),
+            ], cs: "ProceduralWeaponAnimation"),
+            C("SightNBone|EFT.Animations.SightNBone", [
+                F("Mod|<Mod>k__BackingField", "Mod"),
+                F("Bone|<Bone>k__BackingField", "Bone"),
+            ], cs: "SightNBone"),
+            C("EFT.InventoryLogic.SightComponent|SightComponent", [
+                F("_template|Template|<Template>k__BackingField", "Template"),
+                F("ScopesSelectedModes|ScopeSelectedModes|<ScopesSelectedModes>k__BackingField", "ScopeSelectedModes"),
+                F("SelectedScope|<SelectedScope>k__BackingField", "SelectedScope"),
+                F("ScopeZoomValue|<ScopeZoomValue>k__BackingField", "ScopeZoomValue"),
+            ], cs: "SightComponent"),
+            C("EFT.InventoryLogic.SightModTemplate|SightModTemplate|SightInterface", [
+                F("Zooms|<Zooms>k__BackingField", "Zooms"),
+            ], cs: "SightInterface"),
+            C("EFT.Animations.PlayerSpring|PlayerSpring", [
+                F("Fireport|<Fireport>k__BackingField", "Fireport"),
+            ], cs: "PlayerSpring"),
+            C("EFT.CameraControl.OpticSight|OpticSight", [
+                F("ScopeTransform|<ScopeTransform>k__BackingField", "ScopeTransform"),
+            ], cs: "OpticSight"),
 
             // ── ObservedPlayerController (for InventoryController ptr) ───────
             C("EFT.NextObservedPlayer.ObservedPlayerController", [
+                F("<MovementController>k__BackingField", "MovementController"),
                 F("<InventoryController>k__BackingField", "InventoryController"),
             ], cs: "ObservedPlayerController"),
 
@@ -95,15 +169,16 @@ namespace eft_dma_radar.Arena.Unity.IL2CPP
             ], cs: "ItemTemplate"),
 
             // ── EFT.CameraControl.OpticCameraManager ─────────────────────────
-            C("OpticCameraManager", [
+            C("EFT.CameraControl.OpticCameraManager|OpticCameraManager", [
                 F("<Camera>k__BackingField", "Camera"),
-            ]),
+                F("<CurrentOpticSight>k__BackingField|CurrentOpticSight", "CurrentOpticSight"),
+            ], cs: "OpticCameraManager"),
 
             // ── EFT.CameraControl.CameraManager → EFTCameraManager ───────────
             // IL2CPP class is "CameraManager"; we alias it to EFTCameraManager
             // (matches the EFT-silk naming) to avoid clashing with our own
             // CameraManager type.
-            C("CameraManager", [
+            C("EFT.CameraControl.CameraManager|CameraManager", [
                 F("<OpticCameraManager>k__BackingField", "OpticCameraManager"),
                 F("<Camera>k__BackingField", "Camera"),
                 M("get_Instance", "GetInstance_RVA"),

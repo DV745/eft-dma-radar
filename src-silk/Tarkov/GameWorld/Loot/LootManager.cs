@@ -82,6 +82,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
             try
             {
                 ReadLootAndCorpses(ptrs, out lootResult, out corpseResult, out containerResult, out airdropResult);
+                lootResult = RetainUnresolvedLoot(ptrs, lootResult);
+                corpseResult = RetainUnresolvedCorpses(ptrs, corpseResult);
                 scatterOk = true;
             }
             catch (Exception ex)
@@ -103,6 +105,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
             if (scatterOk)
             {
                 _consecutiveScatterFailures = 0;
+                ApplyLootRetrySchedule(now);
                 _loot = lootResult;
                 _containers = containerResult;
                 _airdrops = airdropResult;
@@ -163,6 +166,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
             {
                 if (_corpseNicknames.TryGetValue(corpse.InteractiveClass, out var nickname))
                     corpse.Name = nickname;
+                else if (corpse.Name == "Corpse" && CorpseOwnerRegistry.TryGetOwner(corpse.InteractiveClass, out var ownerName))
+                    corpse.Name = ownerName;
 
                 if (!_corpseGearNextReadAt.TryGetValue(corpse.InteractiveClass, out var nextAt) || nowTs >= nextAt)
                 {
@@ -174,6 +179,178 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
         }
 
         #region LootList Helper
+
+        // Consecutive refreshes an item may fail to resolve while still present in the LootList
+        // before it is dropped (~1 minute at the 5s refresh interval).
+        private const int MaxLootResolveMisses = 12;
+        private readonly Dictionary<ulong, int> _lootResolveMisses = [];
+
+        // Loot retry policy: while items fail to resolve, refresh again sooner than the normal
+        // interval (1s, 2s, 5s, ...) for up to MaxLootRetryAttempts consecutive passes.
+        private const int MaxLootRetryAttempts = 20;
+        private int _lootRetryAttempts;
+        private static int s_lootTransientFailures;
+
+        private static long LootRetryDelayTicks(int completedAttempts) => (long)(Stopwatch.Frequency * completedAttempts switch
+        {
+            1 => 1,
+            2 => 2,
+            3 => 5,
+            4 => 10,
+            _ => 15,
+        });
+
+        private void ApplyLootRetrySchedule(long now)
+        {
+            if (s_lootTransientFailures == 0)
+            {
+                _lootRetryAttempts = 0;
+                return;
+            }
+
+            if (_lootRetryAttempts >= MaxLootRetryAttempts)
+                return;
+
+            long delay = LootRetryDelayTicks(++_lootRetryAttempts);
+            if (delay < RefreshIntervalTicks)
+                _lastRefreshTimestamp = now - (RefreshIntervalTicks - delay);
+        }
+
+        /// <summary>
+        /// Direct re-read of a MongoID field when the batched read returned nothing usable.
+        /// String pointer at +0x10, Unity string length must be 24,
+        /// and all 24 characters must be hex.
+        /// </summary>
+        private static bool TryReadBsgIdFallback(ulong mongoIdField, out string bsgId)
+        {
+            bsgId = string.Empty;
+            if (!mongoIdField.IsValidVirtualAddress() ||
+                !Memory.TryReadPtr(mongoIdField + 0x10, out var stringPtr, false) ||
+                !Memory.TryReadValue<int>(stringPtr + 0x10, out var length, false) || length != 24 ||
+                !Memory.TryReadUnityString(stringPtr, out var id, 48, false) || id is null)
+                return false;
+
+            int nt = id.IndexOf('\0');
+            if (nt >= 0)
+                id = id[..nt];
+            if (id.Length != 24)
+                return false;
+            foreach (var ch in id)
+            {
+                if (!Uri.IsHexDigit(ch))
+                    return false;
+            }
+
+            bsgId = id;
+            return true;
+        }
+
+        private readonly Dictionary<ulong, int> _corpseResolveMisses = [];
+
+        /// <summary>
+        /// Corpses that resolved previously but fail this pass (transient scatter/transform failure) are
+        /// carried over while the game still lists them, so they don't flicker off the map.
+        /// </summary>
+        private List<LootCorpse> RetainUnresolvedCorpses(MemList<ulong> ptrs, List<LootCorpse> fresh)
+        {
+            var previous = _corpses;
+            if (previous.Count == 0)
+            {
+                _corpseResolveMisses.Clear();
+                return fresh;
+            }
+
+            var resolved = new HashSet<ulong>(fresh.Count);
+            foreach (var f in fresh)
+                resolved.Add(f.InteractiveClass);
+
+            HashSet<ulong>? listed = null;
+            var misses = new Dictionary<ulong, int>();
+            foreach (var old in previous)
+            {
+                var key = old.InteractiveClass;
+                if (key == 0 || resolved.Contains(key))
+                    continue;
+
+                if (listed is null)
+                {
+                    listed = new HashSet<ulong>(ptrs.Count);
+                    for (int i = 0; i < ptrs.Count; i++)
+                        listed.Add(ptrs[i]);
+                }
+                if (!listed.Contains(key))
+                    continue; // gone from the LootList
+
+                _corpseResolveMisses.TryGetValue(key, out var missCount);
+                if (++missCount > MaxLootResolveMisses)
+                    continue;
+
+                misses[key] = missCount;
+                fresh.Add(old);
+            }
+
+            _corpseResolveMisses.Clear();
+            foreach (var kv in misses)
+                _corpseResolveMisses[kv.Key] = kv.Value;
+
+            return fresh;
+        }
+
+        /// <summary>
+        /// A single transient DMA/scatter failure used to make a still-present item vanish until the next
+        /// refresh. Items that resolved previously but fail this pass are carried over as long as the game
+        /// still lists them, up to <see cref="MaxLootResolveMisses"/> consecutive misses.
+        /// </summary>
+        private List<LootItem> RetainUnresolvedLoot(MemList<ulong> ptrs, List<LootItem> fresh)
+        {
+            var previous = _loot;
+            if (previous.Count == 0)
+            {
+                _lootResolveMisses.Clear();
+                return fresh;
+            }
+
+            var resolved = new HashSet<ulong>(fresh.Count);
+            foreach (var f in fresh)
+                resolved.Add(f.InteractiveClass);
+
+            HashSet<ulong>? listed = null;
+            var misses = new Dictionary<ulong, int>();
+            int retained = 0;
+            foreach (var old in previous)
+            {
+                var key = old.InteractiveClass;
+                if (key == 0 || resolved.Contains(key))
+                    continue;
+
+                if (listed is null)
+                {
+                    listed = new HashSet<ulong>(ptrs.Count);
+                    for (int i = 0; i < ptrs.Count; i++)
+                        listed.Add(ptrs[i]);
+                }
+                if (!listed.Contains(key))
+                    continue; // gone from the LootList (picked up)
+
+                _lootResolveMisses.TryGetValue(key, out var missCount);
+                if (++missCount > MaxLootResolveMisses)
+                    continue;
+
+                misses[key] = missCount;
+                fresh.Add(old);
+                retained++;
+            }
+
+            _lootResolveMisses.Clear();
+            foreach (var kv in misses)
+                _lootResolveMisses[kv.Key] = kv.Value;
+
+            if (retained > 0)
+                Log.WriteRateLimited(AppLogLevel.Debug, "loot_retained", TimeSpan.FromSeconds(10),
+                    $"[LootManager] Retained {retained} previously resolved item(s) that failed to resolve this pass.");
+
+            return fresh;
+        }
 
         /// <summary>
         /// Removes cached per-corpse state for corpses no longer present in the LootList.
@@ -309,14 +486,13 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                             return;
 
                         // ROUND 2: InteractiveClass, GameObject, class name ptr
-                        round2[i].AddEntry<MemPointer>(2, monoBehaviour + UnityOffsets.Comp_ObjectClass);
                         round2[i].AddEntry<MemPointer>(3, monoBehaviour + UnityOffsets.Comp_GameObject);
                         round2[i].AddEntry<MemPointer>(4, c1 + 0x10);
 
                         round2[i].Callbacks += x2 =>
                         {
-                            if (!x2.TryGetResult<MemPointer>(2, out var interactiveClass) ||
-                                !x2.TryGetResult<MemPointer>(3, out var gameObject) ||
+                            ulong interactiveClass = lootBase;
+                            if (!x2.TryGetResult<MemPointer>(3, out var gameObject) ||
                                 !x2.TryGetResult<MemPointer>(4, out var classNamePtr))
                                 return;
 
@@ -364,7 +540,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                 }
                 }
 
-                Log.WriteRateLimited(AppLogLevel.Debug, "loot_phase1", TimeSpan.FromSeconds(10),
+                Log.WriteRateLimited(AppLogLevel.Info, "loot_phase1", TimeSpan.FromSeconds(10),
                     $"[LootManager] Phase1: list={ptrs.Count} loot={pendingLoot.Count} corpses={pendingCorpses.Count} containers={pendingContainers.Count} airdrops={pendingAirdrops.Count}");
 
                 // ── Phase 2: Batched transform + BSG ID resolution ──────────────────
@@ -381,7 +557,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
             catch (Exception ex)
             {
                 Log.WriteRateLimited(AppLogLevel.Warning, "corpse_resolve_phase_fail", TimeSpan.FromSeconds(5),
-                    $"[LootManager] Corpse resolve phase failed: {ex.Message}");
+                    $"[LootManager] Corpse resolve phase failed: {ex.Message}\n{ex.StackTrace}");
             }
             try { containerResult = ResolveContainersBatched(pendingContainers); }
             catch (Exception ex)
@@ -396,7 +572,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     $"[LootManager] Airdrop resolve phase failed: {ex.Message}");
             }
 
-            Log.WriteRateLimited(AppLogLevel.Debug, "loot_phase2", TimeSpan.FromSeconds(10),
+            Log.WriteRateLimited(AppLogLevel.Info, "loot_phase2", TimeSpan.FromSeconds(10),
                 $"[LootManager] Phase2: loot={lootResult.Count}/{pendingLoot.Count} corpses={corpseResult.Count}/{pendingCorpses.Count} containers={containerResult.Count}/{pendingContainers.Count} airdrops={airdropResult.Count}/{pendingAirdrops.Count}");
         }
 
@@ -406,8 +582,10 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
         /// Intermediate loot data collected during Phase 1 scatter — no serial DMA reads here.
         /// </summary>
         private readonly record struct PendingLoot(
+            ulong InteractiveClass,
             ulong TransformInternal,
             ulong BsgIdStringAddr,
+            ulong TemplateAddr,
             bool IsQuestItem,
             ulong ShortNameUnityString);
 
@@ -440,40 +618,37 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
 
             round4[i].Callbacks += x4 =>
             {
-                if (!x4.TryGetResult<MemPointer>(7, out var t1) ||
-                    !x4.TryGetResult<MemPointer>(8, out var item))
+                // A transiently empty scatter result must not drop the item: fall back to a direct
+                // re-read (loot transform fallback) before giving up.
+                ulong t1 = x4.TryGetResult<MemPointer>(7, out var t1Scatter) ? t1Scatter : 0;
+                if (!t1.IsValidVirtualAddress() && !Memory.TryReadPtr(components + 0x08, out t1, false))
                     return;
 
-                round5[i].AddEntry<MemPointer>(9, t1 + UnityOffsets.Comp_ObjectClass);
+                ulong item = x4.TryGetResult<MemPointer>(8, out var itemScatter) ? itemScatter : 0;
+                if (!item.IsValidVirtualAddress() && !Memory.TryReadPtr(interactiveClass + Offsets.InteractiveLootItem.Item, out item, false))
+                    return;
+
                 round5[i].AddEntry<MemPointer>(10, item + Offsets.LootItem.Template);
 
                 round5[i].Callbacks += x5 =>
                 {
-                    if (!x5.TryGetResult<MemPointer>(9, out var t2) ||
-                        !x5.TryGetResult<MemPointer>(10, out var template))
+                    ulong template = x5.TryGetResult<MemPointer>(10, out var templateScatter) ? templateScatter : 0;
+                    if (!template.IsValidVirtualAddress() && !Memory.TryReadPtr(item + Offsets.LootItem.Template, out template, false))
                         return;
 
-                    round6[i].AddEntry<MemPointer>(11, t2 + 0x10);
                     round6[i].AddEntry<Types.MongoID>(12, template + Offsets.ItemTemplate._id);
                     round6[i].AddEntry<bool>(17, template + Offsets.ItemTemplate.QuestItem);
                     round6[i].AddEntry<MemPointer>(18, template + Offsets.ItemTemplate.ShortName);
 
                     round6[i].Callbacks += x6 =>
                     {
-                        if (!x6.TryGetResult<MemPointer>(11, out var transformInternal) ||
-                            !x6.TryGetResult<Types.MongoID>(12, out var mongoId))
-                            return;
-
-                        if (!mongoId.StringID.IsValidVirtualAddress())
-                            return;
-
-                        if (!((ulong)transformInternal).IsValidVirtualAddress())
-                            return;
+                        // The id string pointer may be missing here; Phase 2 re-reads it directly from TemplateAddr.
+                        ulong stringId = x6.TryGetResult<Types.MongoID>(12, out var mongoId) ? mongoId.StringID : 0;
 
                         x6.TryGetResult<bool>(17, out var isQuestItem);
                         x6.TryGetResult<MemPointer>(18, out var shortNamePtr);
 
-                        pending.Add(new PendingLoot(transformInternal, mongoId.StringID, isQuestItem, shortNamePtr));
+                        pending.Add(new PendingLoot(interactiveClass, t1, stringId, template, isQuestItem, shortNamePtr));
                     };
                 };
             };
@@ -491,29 +666,15 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
 
             round4[i].Callbacks += x4 =>
             {
-                if (!x4.TryGetResult<MemPointer>(7, out var t1))
+                // A transiently empty scatter result must not drop the corpse: fall back to a direct re-read.
+                ulong t1 = x4.TryGetResult<MemPointer>(7, out var t1Scatter) ? t1Scatter : 0;
+                if (!t1.IsValidVirtualAddress() && !Memory.TryReadPtr(components + 0x08, out t1, false))
                     return;
 
-                round5[i].AddEntry<MemPointer>(9, t1 + UnityOffsets.Comp_ObjectClass);
+                if (!t1.IsValidVirtualAddress())
+                    return;
 
-                round5[i].Callbacks += x5 =>
-                {
-                    if (!x5.TryGetResult<MemPointer>(9, out var t2))
-                        return;
-
-                    round6[i].AddEntry<MemPointer>(11, t2 + 0x10);
-
-                    round6[i].Callbacks += x6 =>
-                    {
-                        if (!x6.TryGetResult<MemPointer>(11, out var transformInternal))
-                            return;
-
-                        if (!((ulong)transformInternal).IsValidVirtualAddress())
-                            return;
-
-                        pending.Add(new PendingCorpse(interactiveClass, transformInternal));
-                    };
-                };
+                pending.Add(new PendingCorpse(interactiveClass, t1));
             };
         }
 
@@ -553,13 +714,11 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                             if (!x5.TryGetResult<MemPointer>(9, out var t2))
                                 return;
 
-                            round6[i].AddEntry<MemPointer>(11, t2 + 0x10);
+                            round6[i].AddEntry<MemPointer>(11, t1 + UnityOffsets.Comp_ObjectClass);
 
                             round6[i].Callbacks += x6 =>
                             {
-                                if (!x6.TryGetResult<MemPointer>(11, out var transformInternal))
-                                    return;
-
+                                var transformInternal = t1;
                                 if (!((ulong)transformInternal).IsValidVirtualAddress())
                                     return;
 
@@ -588,13 +747,13 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         return;
 
                     // Round 6: transformInternal + Template from RootItem
-                    round6[i].AddEntry<MemPointer>(11, t2 + 0x10);
+                    round6[i].AddEntry<MemPointer>(11, t1 + UnityOffsets.Comp_ObjectClass);
                     round6[i].AddEntry<MemPointer>(14, rootItem + Offsets.LootItem.Template);
 
                     round6[i].Callbacks += x6 =>
                     {
-                        if (!x6.TryGetResult<MemPointer>(11, out var transformInternal) ||
-                            !x6.TryGetResult<MemPointer>(14, out var template))
+                        var transformInternal = t1;
+                        if (!x6.TryGetResult<MemPointer>(14, out var template))
                             return;
 
                         if (!((ulong)template).IsValidVirtualAddress())
@@ -622,11 +781,28 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
         ///   <item>Compute positions locally (pure math, no DMA)</item>
         /// </list>
         /// </summary>
+        private static bool ReadHierarchy(VmmSharpEx.Scatter.VmmScatter s, ulong vertsAddr, ulong idxAddr, Span<TrsX> vertices, Span<int> parents)
+        {
+            if (s.ReadSpan<TrsX>(vertsAddr, vertices) && s.ReadSpan<int>(idxAddr, parents))
+                return true;
+
+            var v = Memory.ReadArray<TrsX>(vertsAddr, vertices.Length, false);
+            var ix = Memory.ReadArray<int>(idxAddr, parents.Length, false);
+            if (v is null || ix is null || v.Length < vertices.Length || ix.Length < parents.Length)
+                return false;
+
+            v.AsSpan(0, vertices.Length).CopyTo(vertices);
+            ix.AsSpan(0, parents.Length).CopyTo(parents);
+            return true;
+        }
+
         private static List<LootItem> ResolveLootBatched(List<PendingLoot> pending)
         {
+            s_lootTransientFailures = 0;
             if (pending.Count == 0)
                 return [];
 
+            int transientFailures = 0;
             var result = new List<LootItem>(pending.Count);
 
             // Arrays to hold intermediate state across batches
@@ -648,7 +824,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     s1.PrepareReadValue<ulong>(ti + UnityOffsets.TransformAccess.HierarchyOffset);
                     s1.PrepareReadValue<int>(ti + UnityOffsets.TransformAccess.IndexOffset);
                     // Unity string: length at +0x10 (int), chars at +0x14 (UTF-16)
-                    s1.PrepareRead(pending[i].BsgIdStringAddr + 0x14, 128);
+                    if (pending[i].BsgIdStringAddr.IsValidVirtualAddress())
+                        s1.PrepareRead(pending[i].BsgIdStringAddr + 0x14, 128);
 
                     // Quest items rarely exist in the market database — read ShortName
                     // so we can synthesize a display name for them.
@@ -662,7 +839,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     var ti = pending[i].TransformInternal;
                     s1.ReadValue<ulong>(ti + UnityOffsets.TransformAccess.HierarchyOffset, out hierarchies[i]);
                     s1.ReadValue<int>(ti + UnityOffsets.TransformAccess.IndexOffset, out indices[i]);
-                    bsgIds[i] = s1.ReadString(pending[i].BsgIdStringAddr + 0x14, 128, Encoding.Unicode);
+                    if (pending[i].BsgIdStringAddr.IsValidVirtualAddress())
+                        bsgIds[i] = s1.ReadString(pending[i].BsgIdStringAddr + 0x14, 128, Encoding.Unicode);
                     if (pending[i].IsQuestItem && pending[i].ShortNameUnityString.IsValidVirtualAddress())
                         shortNames[i] = s1.ReadString(pending[i].ShortNameUnityString + 0x14, 128, Encoding.Unicode);
                 }
@@ -709,14 +887,21 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     {
                         // Validate BSG ID
                         var rawId = bsgIds[i];
-                        if (string.IsNullOrEmpty(rawId))
-                            continue;
 
                         // Trim null terminator if present
-                        int nt = rawId.IndexOf('\0');
-                        var bsgId = nt >= 0 ? rawId[..nt] : rawId;
-                        if (bsgId.Length == 0)
+                        string bsgId = string.Empty;
+                        if (!string.IsNullOrEmpty(rawId))
+                        {
+                            int nt = rawId.IndexOf('\0');
+                            bsgId = nt >= 0 ? rawId[..nt] : rawId;
+                        }
+
+                        // Scatter id read came back empty: retry directly (loot id fallback).
+                        if (bsgId.Length == 0 && !TryReadBsgIdFallback(pending[i].TemplateAddr + Offsets.ItemTemplate._id, out bsgId))
+                        {
+                            transientFailures++;
                             continue;
+                        }
 
                         bool isQuestItem = pending[i].IsQuestItem;
                         bool isPickedUp = false;
@@ -746,7 +931,10 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         }
 
                         if (!verticesPtrs[i].IsValidVirtualAddress() || !indicesPtrs[i].IsValidVirtualAddress())
+                        {
+                            transientFailures++;
                             continue;
+                        }
 
                         int vertCount = indices[i] + 1;
                         var rentedV = ArrayPool<TrsX>.Shared.Rent(vertCount);
@@ -755,15 +943,20 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         {
                             var vertices = rentedV.AsSpan(0, vertCount);
                             var parentIndices = rentedI.AsSpan(0, vertCount);
-                            if (!s3.ReadSpan<TrsX>(verticesPtrs[i], vertices) ||
-                                !s3.ReadSpan<int>(indicesPtrs[i], parentIndices))
+                            if (!ReadHierarchy(s3, verticesPtrs[i], indicesPtrs[i], vertices, parentIndices))
+                            {
+                                transientFailures++;
                                 continue;
+                            }
 
                             var pos = ComputeTransformPosition(vertices, parentIndices, indices[i]);
                             if (pos == Vector3.Zero)
+                            {
+                                transientFailures++;
                                 continue;
+                            }
 
-                            var item = new LootItem(marketItem, pos) { IsQuestItem = isQuestItem, IsPickedUp = isPickedUp };
+                            var item = new LootItem(marketItem, pos) { IsQuestItem = isQuestItem, IsPickedUp = isPickedUp, InteractiveClass = pending[i].InteractiveClass };
                             item.RefreshImportance();
                             result.Add(item);
                         }
@@ -775,12 +968,14 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     }
                     catch (Exception ex)
                     {
+                        transientFailures++;
                         Log.WriteRateLimited(AppLogLevel.Debug, "loot_resolve_fail", TimeSpan.FromSeconds(10),
                             $"[LootManager] Loot resolve failed: {ex.Message}");
                     }
                 }
             }
 
+            s_lootTransientFailures = transientFailures;
             return result;
         }
 
@@ -867,8 +1062,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         {
                             var vertices = rentedV.AsSpan(0, vertCount);
                             var parentIndices = rentedI.AsSpan(0, vertCount);
-                            if (!s3.ReadSpan<TrsX>(verticesPtrs[i], vertices) ||
-                                !s3.ReadSpan<int>(indicesPtrs[i], parentIndices))
+                            if (!ReadHierarchy(s3, verticesPtrs[i], indicesPtrs[i], vertices, parentIndices))
                                 continue;
 
                             var pos = ComputeTransformPosition(vertices, parentIndices, indices[i]);
@@ -992,8 +1186,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         {
                             var vertices = rentedV.AsSpan(0, vertCount);
                             var parentIndices = rentedI.AsSpan(0, vertCount);
-                            if (!s3.ReadSpan<TrsX>(verticesPtrs[i], vertices) ||
-                                !s3.ReadSpan<int>(indicesPtrs[i], parentIndices))
+                            if (!ReadHierarchy(s3, verticesPtrs[i], indicesPtrs[i], vertices, parentIndices))
                                 continue;
 
                             var pos = ComputeTransformPosition(vertices, parentIndices, indices[i]);
@@ -1125,12 +1318,14 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     try
                     {
                         var rawId = bsgIds[i];
-                        if (string.IsNullOrEmpty(rawId))
-                            continue;
+                        string bsgId = string.Empty;
+                        if (!string.IsNullOrEmpty(rawId))
+                        {
+                            int nt = rawId.IndexOf('\0');
+                            bsgId = nt >= 0 ? rawId[..nt] : rawId;
+                        }
 
-                        int nt = rawId.IndexOf('\0');
-                        var bsgId = nt >= 0 ? rawId[..nt] : rawId;
-                        if (bsgId.Length == 0)
+                        if (bsgId.Length == 0 && !TryReadBsgIdFallback(pending[i].TemplateAddr + Offsets.ItemTemplate._id, out bsgId))
                             continue;
 
                         if (!EftDataManager.AllContainers.TryGetValue(bsgId, out var containerItem))
@@ -1146,8 +1341,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                         {
                             var vertices = rentedV.AsSpan(0, vertCount);
                             var parentIndices = rentedI.AsSpan(0, vertCount);
-                            if (!s3.ReadSpan<TrsX>(verticesPtrs[i], vertices) ||
-                                !s3.ReadSpan<int>(indicesPtrs[i], parentIndices))
+                            if (!ReadHierarchy(s3, verticesPtrs[i], indicesPtrs[i], vertices, parentIndices))
                                 continue;
 
                             var pos = ComputeTransformPosition(vertices, parentIndices, indices[i]);
@@ -1426,7 +1620,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Loot
                     return;
 
                 using var slotPtrs = MemArray<ulong>.Get(slotsArr, false);
-                if (slotPtrs.Count < 1 || slotPtrs.Count > 64)
+                if (slotPtrs.Count < 1 || slotPtrs.Count > 128)
                     return;
 
                 var gear = new Dictionary<string, CorpseGearItem>(slotPtrs.Count, StringComparer.OrdinalIgnoreCase);

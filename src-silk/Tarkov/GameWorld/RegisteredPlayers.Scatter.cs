@@ -79,7 +79,18 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 try
                 {
                     var vertices = rented.AsSpan(0, vertexCount);
-                    if (scatter.ReadSpan<TrsX>(entry.VerticesAddr, vertices))
+                    bool vertsRead = scatter.ReadSpan<TrsX>(entry.VerticesAddr, vertices);
+                    if (!vertsRead)
+                    {
+                        // Scatter can drop a page or oversized read; retry once as a direct read.
+                        var direct = Memory.ReadArray<TrsX>(entry.VerticesAddr, vertexCount, false);
+                        if (direct is not null && direct.Length >= vertexCount)
+                        {
+                            direct.AsSpan(0, vertexCount).CopyTo(vertices);
+                            vertsRead = true;
+                        }
+                    }
+                    if (vertsRead)
                     {
                         posOk = ComputeAndSetPosition(entry, vertices);
                         if (!posOk)

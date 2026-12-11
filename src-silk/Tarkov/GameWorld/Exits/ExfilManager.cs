@@ -160,6 +160,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Exits
                 return;
 
             var count = Memory.ReadValue<int>(arrayPtr + 0x18, false);
+            Log.WriteLine($"[ExfilManager] Exfil array @ 0x{arrayPtr:X} count={count} (pmc={isPmc})");
             if (count <= 0 || count > 64)
                 return;
 
@@ -175,16 +176,16 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Exits
 
                     if (exfil.Position == Vector3.Zero)
                     {
-                        Log.Write(AppLogLevel.Debug, $"[ExfilManager] Skipped exfil '{exfil.Name}' — zero position");
+                        Log.WriteLine($"[ExfilManager] Skipped exfil '{exfil.Name}' @ 0x{exfilAddr:X} — zero position");
                         continue;
                     }
 
                     list.Add(exfil);
-                    Log.Write(AppLogLevel.Debug, $"[ExfilManager] Loaded exfil: '{exfil.Name}' @ {exfil.Position}");
+                    Log.WriteLine($"[ExfilManager] Loaded exfil: '{exfil.Name}' @ {exfil.Position}");
                 }
                 catch (Exception ex)
                 {
-                    Log.Write(AppLogLevel.Debug, $"[ExfilManager] Failed to read exfil[{i}]: {ex.Message}");
+                    Log.WriteLine($"[ExfilManager] Failed to read exfil[{i}]: {ex.Message}");
                 }
             }
         }

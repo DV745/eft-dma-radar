@@ -28,8 +28,10 @@ namespace SDK
         // Populated by TypeInfoTableResolver sig-scan at startup.
         public readonly partial struct Special
         {
-            public static ulong TypeInfoTableRva = 0x8DB1F68;
-            public static uint GamePlayerOwner_TypeIndex = 0x377B;
+            // Values verified by the runtime dumper on GameAssembly ts 1796848769 (newer than
+            // the build MeatyArena's arena-offsets.json describes).
+            public static ulong TypeInfoTableRva = 0x97AE928;
+            public static uint GamePlayerOwner_TypeIndex = 0x3AD9;
         }
 
         // ── GameWorld / LocalGameWorld ──────────────────────────────────────
@@ -136,8 +138,10 @@ namespace SDK
             public static uint GameWorld        = 0x650;  // EFT.Player [12002] → GameWorld ptr
             public static uint MovementContext  = 0x80;   // <MovementContext>k__BackingField
             public static uint _playerLookRaycastTransform = 0xAA8; // EFT.Player._playerLookRaycastTransform
-            // Arena-verified via runtime offset auto-probe (see RegisteredPlayers.ProbeLocalInventoryControllerOffset).
-            // EFT-mainline value here is 0x980; Arena's Player layout has it at 0x9E0.
+            public static uint HandsController  = 0xA08;
+            public static uint PlayerBones      = 0xAD8;
+            public static uint ProceduralWeaponAnimation = 0x380;
+            // Latest MeatyArena arena-offsets.json value.
             public static uint _inventoryController = 0xA00;
         }
 
@@ -159,6 +163,64 @@ namespace SDK
         public readonly partial struct DizSkinningSkeleton
         {
             public static uint _values = 0x30;
+        }
+
+        public readonly partial struct FirearmController
+        {
+            public static uint Firearms = 0xE0;
+            public static uint GunBaseTransform = 0x158;
+            public static uint Fireport = 0x160;
+        }
+
+        public readonly partial struct Firearms
+        {
+            public static uint Fireport = 0xD0;
+        }
+
+        public readonly partial struct BifacialTransform
+        {
+            public static uint Original = 0x10;
+        }
+
+        public readonly partial struct PlayerBones
+        {
+            public static uint Fireport = 0x1E0;
+        }
+
+        public readonly partial struct ProceduralWeaponAnimation
+        {
+            public static uint HandsContainer = 0x38;
+            public static uint IsAiming = 0x15D;
+            public static uint Optics = 0x198;
+        }
+
+        public readonly partial struct SightNBone
+        {
+            public static uint Mod = 0x10;
+            public static uint Bone = 0x18;
+        }
+
+        public readonly partial struct SightComponent
+        {
+            public static uint Template = 0x20;
+            public static uint ScopeSelectedModes = 0x30;
+            public static uint SelectedScope = 0x38;
+            public static uint ScopeZoomValue = 0x3C;
+        }
+
+        public readonly partial struct SightInterface
+        {
+            public static uint Zooms = 0x1F0;
+        }
+
+        public readonly partial struct OpticSight
+        {
+            public static uint ScopeTransform = 0x50;
+        }
+
+        public readonly partial struct PlayerSpring
+        {
+            public static uint Fireport = 0x88;
         }
 
         // ── Unity TrsX (Transform) ──────────────────────────────────────────
@@ -204,13 +266,14 @@ namespace SDK
         {
             public static uint OpticCameraManager = 0x10;
             public static uint Camera             = 0x68;
-            public static uint GetInstance_RVA    = 0x1DDCBD0;
+            public static uint GetInstance_RVA    = 0x2169EF0;
         }
 
         // ── EFT.CameraControl.OpticCameraManager ────────────────────────────
         public readonly partial struct OpticCameraManager
         {
             public static uint Camera = 0x70;
+            public static uint CurrentOpticSight = 0x78;
         }
     }
 

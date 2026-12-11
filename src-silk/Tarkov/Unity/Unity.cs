@@ -1,3 +1,4 @@
+using eft_dma_radar.Silk.DMA.ScatterAPI;
 using SilkUtils = eft_dma_radar.Silk.Misc.Utils;
 
 namespace eft_dma_radar.Silk.Tarkov.Unity
@@ -14,13 +15,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
     {
         // ── GameObject ──────────────────────────────────────────────────────
         public const uint GO_ObjectClass   = 0x80;  // GameObject → ObjectClass (m_Object)
-        public const uint GO_Components    = 0x58;  // GameObject → ComponentArray
-        public const uint GO_Name          = 0x88;  // GameObject → Name string pointer
+        public const uint GO_Components    = 0x48;  // GameObject → ComponentArray (Unity 6)
+        public const uint GO_Name          = 0x78;
         public const uint GO_IsActive      = 0x14;  // GameObject → m_IsActive (byte/bool)
 
         // ── Component ───────────────────────────────────────────────────────
-        public const uint Comp_ObjectClass = 0x20;  // Component → ObjectClass (InteractiveClass)
-        public const uint Comp_GameObject  = 0x58;  // Component → parent GameObject pointer
+        public const uint Comp_ObjectClass = 0x10;  // Component → ObjectClass (Unity 6, GameObject chain +0x10)
+        public const uint Comp_GameObject  = 0x48;  // Component → parent GameObject pointer (Unity 6)
         // ── ObjectClass name chain ──────────────────────────────────────────
         public static readonly uint[] ObjClass_ToNamePtr = [0x0, 0x10];
 
@@ -34,13 +35,12 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             Comp_GameObject,    // 0x58 — Component → GameObject
             GO_Components,      // 0x58 — GameObject → ComponentArray
             0x08,               // First component (Transform)
-            Comp_ObjectClass,   // 0x20 — Transform → ObjectClass
-            0x10,               // ObjectClass → TransformInternal
+            Comp_ObjectClass,   // Unity 6: Transform component +0x10 → native TransformAccess
         ];
 
         // ── ModuleBase (UnityPlayer.dll offsets) ────────────────────────────
-        public const uint GomFallback        = 0x1A46AF0;  // UnityPlayer.dll Dec 2025
-        public const uint AllCameras         = 0x19F3080;  // AllCameras static (Dec 2025)
+        public const uint GomFallback        = 0x2053CB0;  // UnityPlayer.dll Unity 6 (6000.5.7f1)
+        public const uint AllCameras         = 0x1F7CB00;  // AllCameras static (Unity 6)
 
         // ── ObjectClass helpers ──────────────────────────────────────────────
         public static class ObjectClass
@@ -53,13 +53,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
         public static class Camera
         {
             /// <summary>Camera + offset → 4×4 ViewProjection matrix (Matrix4x4).</summary>
-            public static uint ViewMatrix = 0x128;
+            public static uint ViewMatrix = 0x118;
 
             /// <summary>Camera + offset → Field of View (float, degrees).</summary>
-            public static uint FOV = 0x1A8;
+            public static uint FOV = 0x198;
 
             /// <summary>Camera + offset → Aspect Ratio (float).</summary>
-            public static uint AspectRatio = 0x518;
+            public static uint AspectRatio = 0x510;
 
             /// <summary>IsAdded offset after +0x10 dereference (DEC 2025).</summary>
             public const uint DerefIsAddedOffset = 0x35;
@@ -116,21 +116,21 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
         // ── TransformInternal native layout ──────────────────────────────────
         public static class TransformAccess
         {
-            /// <summary>TransformInternal + 0x70 → pointer to TransformHierarchy.</summary>
-            public const uint HierarchyOffset = 0x70;
+            /// <summary>TransformInternal + 0x60 → pointer to TransformHierarchy.</summary>
+            public const uint HierarchyOffset = 0x60;
 
-            /// <summary>TransformInternal + 0x78 → int index into the hierarchy arrays.</summary>
-            public const uint IndexOffset = 0x78;
+            /// <summary>TransformInternal + 0x68 → int index into the hierarchy arrays.</summary>
+            public const uint IndexOffset = 0x68;
         }
 
         // ── TransformHierarchy native layout ─────────────────────────────────
         public static class TransformHierarchy
         {
-            /// <summary>TransformHierarchy + 0x40 → pointer to indices array (int[]).</summary>
-            public const uint IndicesOffset = 0x40;
+            /// <summary>TransformHierarchy + 0x50 → pointer to indices array (int[]).</summary>
+            public const uint IndicesOffset = 0x50;
 
-            /// <summary>TransformHierarchy + 0x68 → pointer to vertices array (TrsX[]).</summary>
-            public const uint VerticesOffset = 0x68;
+            /// <summary>TransformHierarchy + 0x60 → pointer to vertices array (TrsX[]).</summary>
+            public const uint VerticesOffset = 0x60;
         }
 
         // ── Unity Animator ────────────────────────────────────────────────────
@@ -227,7 +227,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
         public readonly ulong Size;
         public readonly ulong Capacity;
 
-        [StructLayout(LayoutKind.Explicit, Pack = 1)]
+        [StructLayout(LayoutKind.Explicit, Pack = 1, Size = 0x10)]
         internal readonly struct Entry
         {
             [FieldOffset(0x8)]
@@ -266,10 +266,11 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
     [StructLayout(LayoutKind.Explicit)]
     internal readonly struct GOM
     {
-        private const int MaxWalkNodes = 100_000;
+        private const int MaxWalkNodes = 2048;
+        private const int MaxWalkMs = 2_000;
 
-        [FieldOffset(0x20)] public readonly ulong LastActiveNode;
-        [FieldOffset(0x28)] public readonly ulong ActiveNodes;
+        [FieldOffset(0x18)] public readonly ulong LastActiveNode;
+        [FieldOffset(0x20)] public readonly ulong ActiveNodes;
 
         // ── Name cache ───────────────────────────────────────────────────────
         private static readonly Dictionary<string, ulong> _nameCache = new();
@@ -343,6 +344,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
                 return _cachedGomAddr;
 
             // Phase 1: Try direct mov [rip+rel32] signatures — read the GOM global directly
+            ulong unvalidatedGom = 0;
             foreach (var (sig, relOff, instrLen, desc) in GomDirectSigs)
             {
                 try
@@ -355,6 +357,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
                     ulong ptr = Memory.ReadPtr(addr + (ulong)instrLen + (ulong)rva, false);
                     if (SilkUtils.IsValidVirtualAddress(ptr))
                     {
+                        if (!IsValidGomPtr(ptr))
+                        {
+                            if (unvalidatedGom == 0)
+                                unvalidatedGom = ptr;
+                            continue;
+                        }
+
                         Log.WriteLine($"[GOM] Located via direct sig: {desc}");
                         _cachedGomAddr = ptr;
                         return ptr;
@@ -429,6 +438,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             }
             catch { }
 
+            if (SilkUtils.IsValidVirtualAddress(unvalidatedGom))
+            {
+                Log.WriteLine("[GOM] WARNING: using unvalidated direct-sig GOM (layout check failed).");
+                _cachedGomAddr = unvalidatedGom;
+                return unvalidatedGom;
+            }
+
             throw new InvalidOperationException("Failed to locate GameObjectManager");
         }
 
@@ -467,13 +483,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             if (!SilkUtils.IsValidVirtualAddress(ptr))
                 return false;
 
-            // Read the two key fields: LastActiveNode (0x20) and ActiveNodes (0x28)
-            if (!Memory.TryReadValue<ulong>(ptr + 0x20, out var lastActive, false))
+            // Read the two key fields: LastActiveNode (0x18) and ActiveNodes (0x20)
+            if (!Memory.TryReadValue<ulong>(ptr + 0x18, out var lastActive, false))
                 return false;
             if (!SilkUtils.IsValidVirtualAddress(lastActive))
                 return false;
 
-            if (!Memory.TryReadValue<ulong>(ptr + 0x28, out var activeNodes, false))
+            if (!Memory.TryReadValue<ulong>(ptr + 0x20, out var activeNodes, false))
                 return false;
             if (!SilkUtils.IsValidVirtualAddress(activeNodes))
                 return false;
@@ -517,15 +533,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
 
             var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-            if (!Memory.TryReadValue<LinkedListObject>(ActiveNodes, out var first, false)) return 0;
-            if (!Memory.TryReadValue<LinkedListObject>(LastActiveNode, out var last, false)) return 0;
-
-            ulong result = WalkList(first, last, forward: true,
-                (node) => MatchName(node.ThisObject, name, comparison) ? node.ThisObject : 0);
-
-            if (result == 0)
-                result = WalkList(last, first, forward: false,
-                    (node) => MatchName(node.ThisObject, name, comparison) ? node.ThisObject : 0);
+            ulong result = ScanByNameFast(name, comparison);
 
             if (SilkUtils.IsValidVirtualAddress(result) && useCache)
             {
@@ -534,6 +542,74 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             }
 
             return result;
+        }
+
+        private const int FastMaxNodes = 2048;
+        private const int FastBatch = 512;
+
+        /// <summary>
+        /// Bounded, sentinel-skipping scan: collects node addresses, then scatter-reads
+        /// nodes and GameObject name pointers in batches.
+        /// </summary>
+        private ulong ScanByNameFast(string name, StringComparison comparison)
+        {
+            if (!Memory.TryReadValue<LinkedListObject>(ActiveNodes, out var head, false)) return 0;
+            if (!Memory.TryReadValue<LinkedListObject>(LastActiveNode, out var tail, false)) return 0;
+
+            var addrs = new List<ulong>(FastMaxNodes);
+            ulong curr = head.NextObjectLink;
+            while (SilkUtils.IsValidVirtualAddress(curr) && curr != tail.ThisObject && addrs.Count < FastMaxNodes)
+            {
+                addrs.Add(curr);
+                if (!Memory.TryReadValue<ulong>(curr + 0x8, out curr, false))
+                    break;
+            }
+            if (addrs.Count == 0) return 0;
+
+            var objs = new ulong[addrs.Count];
+            for (int off = 0; off < addrs.Count; off += FastBatch)
+            {
+                int n = Math.Min(FastBatch, addrs.Count - off);
+                var entries = new ScatterReadEntry<ulong>[n];
+                var batch = new IScatterEntry[n];
+                for (int i = 0; i < n; i++)
+                {
+                    entries[i] = ScatterReadEntry<ulong>.Get(addrs[off + i] + 0x10, 0);
+                    batch[i] = entries[i];
+                }
+                Memory.ReadScatter(batch, false);
+                for (int i = 0; i < n; i++)
+                    if (!entries[i].IsFailed)
+                        objs[off + i] = entries[i].Result;
+            }
+
+            var namePtrs = new ulong[addrs.Count];
+            for (int off = 0; off < addrs.Count; off += FastBatch)
+            {
+                int n = Math.Min(FastBatch, addrs.Count - off);
+                var entries = new ScatterReadEntry<ulong>[n];
+                var batch = new IScatterEntry[n];
+                for (int i = 0; i < n; i++)
+                {
+                    ulong o = objs[off + i];
+                    entries[i] = ScatterReadEntry<ulong>.Get(
+                        SilkUtils.IsValidVirtualAddress(o) ? o + UnityOffsets.GO_Name : 0, 0);
+                    batch[i] = entries[i];
+                }
+                Memory.ReadScatter(batch, false);
+                for (int i = 0; i < n; i++)
+                    if (!entries[i].IsFailed)
+                        namePtrs[off + i] = entries[i].Result;
+            }
+
+            for (int i = 0; i < addrs.Count; i++)
+            {
+                if (!SilkUtils.IsValidVirtualAddress(namePtrs[i])) continue;
+                if (Memory.TryReadString(namePtrs[i], out var s, 64, useCache: false)
+                    && s is not null && string.Equals(s, name, comparison))
+                    return objs[i];
+            }
+            return 0;
         }
 
         /// <summary>
@@ -547,17 +623,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             if (!SilkUtils.IsValidVirtualAddress(klassPtr))
                 return 0;
 
-            if (!Memory.TryReadValue<LinkedListObject>(ActiveNodes, out var first, true)) return 0;
-            if (!Memory.TryReadValue<LinkedListObject>(LastActiveNode, out var last, true)) return 0;
-
-            ulong result = WalkList(first, last, forward: true,
-                node => GetComponentByKlassPtr(node.ThisObject, klassPtr), useCache: true);
-
-            if (result == 0)
-                result = WalkList(last, first, forward: false,
-                    node => GetComponentByKlassPtr(node.ThisObject, klassPtr), useCache: true);
-
-            return result;
+            return ScanComponentsBatched((klass, _) => klass == klassPtr);
         }
 
         /// <summary>
@@ -570,17 +636,234 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             if (string.IsNullOrEmpty(className))
                 return 0;
 
-            if (!Memory.TryReadValue<LinkedListObject>(ActiveNodes, out var first, true)) return 0;
-            if (!Memory.TryReadValue<LinkedListObject>(LastActiveNode, out var last, true)) return 0;
+            return ScanComponentsBatched((_, objectClass) =>
+            {
+                var name = Il2CppClass.ReadName(objectClass, useCache: true);
+                return name is not null && name.Equals(className, StringComparison.Ordinal);
+            });
+        }
 
-            ulong result = WalkList(first, last, forward: true,
-                node => GetComponentByClassName(node.ThisObject, className), useCache: true);
+        private const int ScanMaxNodes = 250_000;
+        private const int ScanBudgetMs = 8_000;
+        private const int ScanBatchNodes = 512;
+        private const int ScanMaxCompsPerObject = 48;
+        private const int ScanReadChunk = 2048;
+        private const long ScanCompleteTtlMs = 10_000;
+        private const long ScanPartialTtlMs = 120_000;
 
-            if (result == 0)
-                result = WalkList(last, first, forward: false,
-                    node => GetComponentByClassName(node.ThisObject, className), useCache: true);
+        // Walk state is shared by every lookup. The list is walked from both ends toward the middle
+        // in time-boxed slices, and each slice records the component classes it saw, so repeated or
+        // concurrent lookups continue the walk instead of each restarting it from the head.
+        private static readonly Lock _scanLock = new();
+        private static readonly Dictionary<ulong, ulong> _scanKlasses = new(); // klass -> first objectClass seen
+        private static readonly HashSet<ulong> _scanSeen = new();
+        private static LinkedListObject _scanFwd, _scanBwd;
+        private static ulong _scanHeadAddr, _scanFwdEnd, _scanBwdEnd;
+        private static bool _scanStarted, _scanComplete, _scanForwardTurn;
+        private static int _scanSteps;
+        private static long _scanStamp;
 
-            return result;
+        private static void ResetScan()
+        {
+            _scanKlasses.Clear();
+            _scanSeen.Clear();
+            _scanStarted = false;
+            _scanComplete = false;
+            _scanForwardTurn = true;
+            _scanSteps = 0;
+        }
+
+        /// <summary>
+        /// Scans the GOM active list for a component whose klass satisfies <paramref name="match"/>.
+        /// Nodes are collected in batches and each pipeline stage (component array, component
+        /// pointers, object class, klass) is read with a single scatter, so a full list scan
+        /// costs a handful of DMA round trips per batch instead of several per node.
+        /// <paramref name="match"/> receives (klass, objectClass) and is evaluated once per distinct klass per lookup.
+        /// </summary>
+        private ulong ScanComponentsBatched(Func<ulong, ulong, bool> match)
+        {
+            lock (_scanLock)
+            {
+                long now = Environment.TickCount64;
+                bool expired = now - _scanStamp > (_scanComplete ? ScanCompleteTtlMs : ScanPartialTtlMs);
+                if (!_scanStarted || expired || _scanHeadAddr != ActiveNodes)
+                    ResetScan();
+
+                foreach (var (klass, objectClass) in _scanKlasses)
+                    if (match(klass, objectClass))
+                        return objectClass;
+
+                if (_scanComplete)
+                    return 0;
+
+                if (!_scanStarted)
+                {
+                    if (!Memory.TryReadValue<LinkedListObject>(ActiveNodes, out var first, true)) return 0;
+                    if (!Memory.TryReadValue<LinkedListObject>(LastActiveNode, out var last, true)) return 0;
+                    _scanHeadAddr = ActiveNodes;
+                    _scanFwd = first;
+                    _scanBwd = last;
+                    _scanFwdEnd = last.ThisObject;
+                    _scanBwdEnd = first.ThisObject;
+                    _scanStarted = true;
+                    _scanStamp = now;
+                }
+
+                return WalkAndTest(match);
+            }
+        }
+
+        private static ulong WalkAndTest(Func<ulong, ulong, bool> match)
+        {
+            var sw = Stopwatch.StartNew();
+            var batch = new List<ulong>(ScanBatchNodes);
+
+            while (true)
+            {
+                bool forward = _scanForwardTurn;
+                _scanForwardTurn = !_scanForwardTurn;
+
+                batch.Clear();
+                bool finished = forward
+                    ? CollectBatch(ref _scanFwd, true, _scanFwdEnd, batch)
+                    : CollectBatch(ref _scanBwd, false, _scanBwdEnd, batch);
+
+                var hit = TestBatch(batch, match);
+                _scanStamp = Environment.TickCount64;
+
+                if (finished)
+                {
+                    _scanComplete = true;
+                    if (hit == 0)
+                        Log.WriteLine($"[GOM] Scan complete: {_scanSeen.Count} objects, {_scanKlasses.Count} component classes, no match ({sw.ElapsedMilliseconds} ms).");
+                    return hit;
+                }
+
+                if (hit != 0)
+                    return hit;
+
+                if (sw.ElapsedMilliseconds > ScanBudgetMs)
+                {
+                    Log.WriteLine($"[GOM] Scan paused: {_scanSeen.Count} objects walked, {_scanKlasses.Count} component classes so far (will resume).");
+                    return 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Advances one end of the list by up to <see cref="ScanBatchNodes"/> GameObjects.
+        /// Returns true once the walk is over (reached the opposite end, met the other walker, or hit a broken link).
+        /// </summary>
+        private static bool CollectBatch(ref LinkedListObject cursor, bool forward, ulong endObject, List<ulong> batch)
+        {
+            while (batch.Count < ScanBatchNodes)
+            {
+                ulong obj = cursor.ThisObject;
+                bool valid = SilkUtils.IsValidVirtualAddress(obj);
+                if (valid)
+                {
+                    if (!_scanSeen.Add(obj))
+                        return true;
+                    batch.Add(obj);
+                }
+
+                if ((valid && obj == endObject) || ++_scanSteps >= ScanMaxNodes)
+                    return true;
+
+                ulong next = forward ? cursor.NextObjectLink : cursor.PreviousObjectLink;
+                if (!SilkUtils.IsValidVirtualAddress(next)
+                    || !Memory.TryReadValue<LinkedListObject>(next, out cursor, true))
+                    return true;
+            }
+            return false;
+        }
+
+        private static ulong TestBatch(List<ulong> gameObjects, Func<ulong, ulong, bool> match)
+        {
+            if (gameObjects.Count == 0)
+                return 0;
+
+            // Stage 1: component array base + size for every GameObject
+            var arrayBaseAddrs = new ulong[gameObjects.Count];
+            var sizeAddrs = new ulong[gameObjects.Count];
+            for (int i = 0; i < gameObjects.Count; i++)
+            {
+                arrayBaseAddrs[i] = gameObjects[i] + UnityOffsets.GO_Components;
+                sizeAddrs[i] = gameObjects[i] + UnityOffsets.GO_Components + 0x10;
+            }
+            var arrayBases = ScatterReadPtrs(arrayBaseAddrs);
+            var sizes = ScatterReadPtrs(sizeAddrs);
+
+            // Stage 2: component pointers (entry stride 0x10, pointer at +0x8)
+            var compAddrs = new List<ulong>();
+            for (int i = 0; i < gameObjects.Count; i++)
+            {
+                if (!SilkUtils.IsValidVirtualAddress(arrayBases[i]) || sizes[i] == 0)
+                    continue;
+                int count = (int)Math.Min(sizes[i], ScanMaxCompsPerObject);
+                for (int c = 0; c < count; c++)
+                    compAddrs.Add(arrayBases[i] + (ulong)c * 0x10 + 0x8);
+            }
+            if (compAddrs.Count == 0)
+                return 0;
+            var comps = ScatterReadPtrs(compAddrs);
+
+            // Stage 3: component -> object class
+            var objAddrs = new List<ulong>(comps.Length);
+            foreach (var comp in comps)
+                if (SilkUtils.IsValidVirtualAddress(comp))
+                    objAddrs.Add(comp + UnityOffsets.Comp_ObjectClass);
+            if (objAddrs.Count == 0)
+                return 0;
+            var objectClasses = ScatterReadPtrs(objAddrs);
+
+            // Stage 4: object class -> klass
+            var klassAddrs = new List<ulong>(objectClasses.Length);
+            foreach (var oc in objectClasses)
+                if (SilkUtils.IsValidVirtualAddress(oc))
+                    klassAddrs.Add(oc);
+            if (klassAddrs.Count == 0)
+                return 0;
+            var klasses = ScatterReadPtrs(klassAddrs);
+
+            // Every new klass is recorded even after a hit so later lookups can still find it.
+            ulong hit = 0;
+            for (int i = 0; i < klasses.Length; i++)
+            {
+                var klass = klasses[i];
+                if (!SilkUtils.IsValidVirtualAddress(klass) || _scanKlasses.ContainsKey(klass))
+                    continue;
+
+                _scanKlasses[klass] = klassAddrs[i];
+                if (hit == 0 && match(klass, klassAddrs[i]))
+                    hit = klassAddrs[i];
+            }
+            return hit;
+        }
+
+        /// <summary>Reads one pointer-sized value per address using chunked scatter reads. Failed reads yield 0.</summary>
+        private static ulong[] ScatterReadPtrs(IReadOnlyList<ulong> addrs)
+        {
+            var results = new ulong[addrs.Count];
+            for (int off = 0; off < addrs.Count; off += ScanReadChunk)
+            {
+                int n = Math.Min(ScanReadChunk, addrs.Count - off);
+                var entries = new ScatterReadEntry<ulong>[n];
+                var batch = new IScatterEntry[n];
+                for (int i = 0; i < n; i++)
+                {
+                    entries[i] = ScatterReadEntry<ulong>.Get(addrs[off + i], 0);
+                    batch[i] = entries[i];
+                }
+                Memory.ReadScatter(batch, false);
+                for (int i = 0; i < n; i++)
+                {
+                    if (!entries[i].IsFailed)
+                        results[off + i] = entries[i].Result;
+                    entries[i].Dispose();
+                }
+            }
+            return results;
         }
 
         /// <summary>
@@ -697,8 +980,15 @@ namespace eft_dma_radar.Silk.Tarkov.Unity
             bool useCache = false)
         {
             var current = start;
+            var sw = Stopwatch.StartNew();
             for (int i = 0; i < MaxWalkNodes; i++)
             {
+                if (sw.ElapsedMilliseconds > MaxWalkMs)
+                {
+                    Log.WriteLine($"[GOM] WalkList aborted after {i} nodes ({sw.ElapsedMilliseconds} ms, forward={forward}).");
+                    break;
+                }
+
                 if (!SilkUtils.IsValidVirtualAddress(current.ThisObject))
                     break;
 

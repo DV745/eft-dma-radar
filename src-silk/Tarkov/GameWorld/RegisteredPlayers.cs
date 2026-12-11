@@ -67,6 +67,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         // Maximum gear + hands refreshes per registration tick — prevents thundering-herd spikes
         // when many players are discovered at once or periodic timers align.
         private const int MaxRefreshesPerTick = 2;
+        private const int MaxAiRoleRetriesPerTick = 2;
+        private const double AiRoleRetryIntervalSec = 2.0;
 
         // Hard wall-clock budget for the per-player update loop. Once exceeded we stop
         // issuing new gear/hands/health refreshes this tick and catch up on the next one.
@@ -216,8 +218,16 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             // Health refresh tracking — rate-limited like gear/hands
             public DateTime NextHealthRefresh;
 
+            // Corpse pointer poll — a non-null pointer means the player died and links to its loot corpse
+            public DateTime NextCorpseCheck;
+            public bool CorpseLinked;
+
             // Group ID refresh tracking — re-reads NetworkGroupID periodically
             public DateTime NextGroupRefresh;
+
+            // Observed AI whose voice line wasn't readable at discovery — role is retried until resolved.
+            public bool AiRolePending;
+            public DateTime NextAiRoleRefresh;
 
             // Per-player skeleton — created on the registration worker, updated on the camera worker.
             // Written by registration/camera worker, read by render thread — volatile on the skeleton ref
@@ -229,13 +239,18 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
 
         #region Constructor
 
-        internal RegisteredPlayers(ulong gameWorldBase, string mapId)
+        internal RegisteredPlayers(ulong gameWorldBase, string mapId, bool raidStartObserved = false)
         {
             _gameWorldBase = gameWorldBase;
             _mapId = mapId;
+            _spawnTeamPassDone = !raidStartObserved;
+            _spawnTeamDeadline = Environment.TickCount64 + SpawnTeamWindowMs;
+            if (!raidStartObserved)
+                Log.WriteLine("[RegisteredPlayers] Raid start not observed (attached mid-raid) - spawn teammate grouping disabled.");
             // Clear stale HandsManager cache so re-discovered players on the same base
             // addresses don't hit the fast-path before their new Player objects are populated.
             HandsManager.ClearAll();
+            Loot.CorpseOwnerRegistry.Clear();
             // Reset session-scoped group mappings
             _groupManager.Clear();
             _spawnGroups.Clear();
@@ -502,6 +517,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         {
             List<ulong>? toRemove = null;
             int refreshBudget = MaxRefreshesPerTick;
+            int aiRoleBudget = MaxAiRoleRetriesPerTick;
             long budgetStart = Stopwatch.GetTimestamp();
             long budgetLimitTicks = _playerUpdateBudgetTicks;
 
@@ -515,8 +531,22 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     entry.Player.IsActive = true;
                     entry.Player.IsAlive = true;
 
+                    if (!entry.CorpseLinked && DateTime.UtcNow >= entry.NextCorpseCheck)
+                    {
+                        entry.NextCorpseCheck = DateTime.UtcNow.AddSeconds(1.0);
+                        TrackCorpsePointer(entry);
+                    }
+
                     // Transform + rotation init/re-init is handled by BatchInitTransformsAndRotations()
                     // which runs before UpdateExistingPlayers in the registration worker cycle.
+
+                    // Optional identity metadata: a failed voice read must not block publication,
+                    // so unresolved AI roles are retried on their own small per-tick budget.
+                    if (entry.AiRolePending && aiRoleBudget > 0 && DateTime.UtcNow >= entry.NextAiRoleRefresh)
+                    {
+                        aiRoleBudget--;
+                        TryRefreshAiRole(entry);
+                    }
 
                     // Skip expensive gear/hands work if budget is exhausted this tick.
                     // Players that missed their window will catch up in subsequent ticks.
@@ -618,11 +648,15 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 else
                 {
                     // Player no longer in the registered list — mark inactive and queue for removal
+                    if (!entry.CorpseLinked)
+                        TrackCorpsePointer(entry);
                     entry.Player.IsActive = false;
                     entry.Player.IsAlive = false;
                     (toRemove ??= []).Add(kvp.Key);
                 }
             }
+
+            TryResolveSpawnTeammates();
 
             if (toRemove is not null)
             {
@@ -641,6 +675,38 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                         }
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Reads the player's corpse pointer (non-null once dead) and records which player owns it,
+        /// so the matching loot corpse can be named even when it carries no dogtag (AI).
+        /// </summary>
+        private static void TrackCorpsePointer(PlayerEntry entry)
+        {
+            try
+            {
+                ulong addr;
+                if (entry.IsObserved)
+                {
+                    if (entry.ObservedHealthControllerAddr == 0)
+                        return;
+                    addr = entry.ObservedHealthControllerAddr + Offsets.ObservedHealthController.PlayerCorpse;
+                }
+                else
+                {
+                    addr = entry.Base + Offsets.Player.Corpse;
+                }
+
+                if (!Memory.TryReadPtr(addr, out var corpseClass, false) || !corpseClass.IsValidVirtualAddress())
+                    return;
+
+                Loot.CorpseOwnerRegistry.Register(corpseClass, entry.Player.Name);
+                entry.CorpseLinked = true;
+            }
+            catch
+            {
+                // Transient DMA failure — retried next poll
             }
         }
 
@@ -680,6 +746,92 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         #region Skeleton
 
         // Skeleton init is expensive (~96 sequential DMA reads per player) — limit to once per 500ms.
+        // One-shot spawn grouping. The network group GUID is not readable,
+        // so squad mates are inferred once, at raid start, when squads are still standing together: every
+        // human is clustered (chain-linked within SpawnTeamClusterMeters) and USEC/BEAR members of the local
+        // player's cluster become Teammates. It runs a single time, only once EVERY human has a valid position,
+        // so players discovered later (e.g. an enemy you walk up to) can never be pulled in.
+        private const float SpawnTeamClusterMeters = 30f;
+        private const int SpawnTeamMinPlayers = 5;
+        private const long SpawnTeamWindowMs = 90_000;
+        private bool _spawnTeamPassDone;
+        private long _spawnTeamDeadline;
+
+        private void TryResolveSpawnTeammates()
+        {
+            if (_spawnTeamPassDone || LocalPlayer is not Player.LocalPlayer lp)
+                return;
+
+            // Squads only stand together right after spawn; later the pass would grab strangers.
+            if (Environment.TickCount64 > _spawnTeamDeadline)
+            {
+                _spawnTeamPassDone = true;
+                Log.WriteLine("[RegisteredPlayers] Spawn grouping window expired - no spawn teammates assigned.");
+                return;
+            }
+
+            // A real group id exists - the normal NetworkGroupID matching handles teammates.
+            if (lp.NetworkGroupID != -1)
+            {
+                _spawnTeamPassDone = true;
+                return;
+            }
+
+            if (_players.Count < SpawnTeamMinPlayers)
+                return;
+
+            var members = new List<Player.Player>();
+            foreach (var e in _players.Values)
+            {
+                var p = e.Player;
+                if (!p.IsActive || !p.IsAlive)
+                    continue;
+                if (!(p.IsLocalPlayer || (e.IsObserved && p.Type is PlayerType.USEC or PlayerType.BEAR or PlayerType.Teammate or PlayerType.PScav)))
+                    continue;
+                if (!IsValidSpawn(p.Position))
+                    return; // wait until every human has a position
+                members.Add(p);
+            }
+
+            int n = members.Count;
+            int localIdx = members.IndexOf(lp);
+            if (localIdx < 0)
+                return;
+
+            _spawnTeamPassDone = true;
+
+            var parent = new int[n];
+            for (int i = 0; i < n; i++) parent[i] = i;
+            int Find(int x)
+            {
+                while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+                return x;
+            }
+
+            float maxSqr = SpawnTeamClusterMeters * SpawnTeamClusterMeters;
+            for (int a = 0; a < n; a++)
+                for (int b = a + 1; b < n; b++)
+                    if (Vector3.DistanceSquared(members[a].Position, members[b].Position) <= maxSqr)
+                        parent[Find(b)] = Find(a);
+
+            int localRoot = Find(localIdx);
+            int promoted = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var p = members[i];
+                if (i == localIdx || Find(i) != localRoot)
+                    continue;
+                if (p.Type is PlayerType.USEC or PlayerType.BEAR && !p.IsManualTeammate)
+                {
+                    p.Type = PlayerType.Teammate;
+                    promoted++;
+                    Log.WriteLine($"[RegisteredPlayers] Spawn-group teammate: '{p.Name}' ({MathF.Sqrt(Vector3.DistanceSquared(p.Position, lp.Position)):F0}m)");
+                }
+            }
+
+            Log.WriteLine($"[RegisteredPlayers] One-time spawn grouping complete (humans={n}, teammates={promoted}).");
+        }
+
         private DateTime _nextSkeletonInit;
         private static readonly TimeSpan SkeletonInitInterval = TimeSpan.FromMilliseconds(500);
 

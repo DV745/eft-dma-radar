@@ -36,6 +36,8 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
         // ── GOM search skip (handles launched-mid-raid) ──────────────────────
         private const int MaxGomFailures = 3;
         private static int _consecutiveGomFailures;
+        private static long _lastGomFailureTicks;
+        private const long GomRetryBackoffMs = 30_000;
 
         // ── Tracks whether NotifyRaidStarted() already printed the session summary ──
         private static volatile bool _sessionSummaryLogged;
@@ -263,6 +265,7 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
         private static void HandleGomFailure()
         {
             _consecutiveGomFailures++;
+            _lastGomFailureTicks = Environment.TickCount64;
             if (_consecutiveGomFailures == MaxGomFailures)
                 Log.WriteLine($"{Tag} MatchingProgressView not found in GOM after {_consecutiveGomFailures} attempts.");
         }
@@ -277,11 +280,19 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
             if (TryGetCached(out var cached))
                 return cached;
 
+            if (_consecutiveGomFailures >= MaxGomFailures &&
+                Environment.TickCount64 - _lastGomFailureTicks < GomRetryBackoffMs)
+                return 0;
+
             try
             {
                 var gomAddr = Memory.GOM;
                 if (!SilkUtils.IsValidVirtualAddress(gomAddr))
+                {
+                    Log.WriteRateLimited(AppLogLevel.Warning, "mp_gom_invalid", TimeSpan.FromSeconds(10),
+                        $"{Tag} GOM address invalid (0x{gomAddr:X}).");
                     return 0;
+                }
 
                 var gom = GOM.Get(gomAddr);
                 ulong viewObjectClass = 0;
@@ -297,9 +308,12 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
                         if (SilkUtils.IsValidVirtualAddress(klassPtr))
                         {
                             _cachedMatchingProgressViewKlass = klassPtr;
-                            Log.Write(AppLogLevel.Debug,
-                                $"MatchingProgressView klass resolved @ 0x{klassPtr:X}",
-                                "MatchingProgressResolver");
+                            Log.WriteLine($"{Tag} MatchingProgressView klass resolved @ 0x{klassPtr:X} (typeIndex={Offsets.Special.MatchingProgressView_TypeIndex})");
+                        }
+                        else
+                        {
+                            Log.WriteRateLimited(AppLogLevel.Warning, "mp_klass_fail", TimeSpan.FromSeconds(10),
+                                $"{Tag} Could not resolve klass for typeIndex={Offsets.Special.MatchingProgressView_TypeIndex} - falling back to class-name scan.");
                         }
                     }
 
@@ -330,12 +344,13 @@ namespace eft_dma_radar.Silk.Tarkov.Unity.IL2CPP
 
                 _consecutiveGomFailures = 0;
 
-                Log.Write(AppLogLevel.Debug, $"MatchingProgressView objectClass @ 0x{viewObjectClass:X}", "MatchingProgressResolver");
+                Log.WriteLine($"{Tag} MatchingProgressView objectClass @ 0x{viewObjectClass:X}");
 
                 var mpPtr = Memory.ReadPtr(viewObjectClass + Offsets.MatchingProgressView._matchingProgress);
                 if (!SilkUtils.IsValidVirtualAddress(mpPtr))
                 {
-                    Log.Write(AppLogLevel.Debug, $"_matchingProgress ptr invalid @ objectClass+0x{Offsets.MatchingProgressView._matchingProgress:X}", "MatchingProgressResolver");
+                    Log.WriteRateLimited(AppLogLevel.Warning, "mp_ptr_invalid", TimeSpan.FromSeconds(10),
+                        $"{Tag} _matchingProgress ptr invalid @ objectClass+0x{Offsets.MatchingProgressView._matchingProgress:X} (value=0x{mpPtr:X})");
                     return 0;
                 }
 

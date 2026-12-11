@@ -473,7 +473,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 return false;
 
             // FPS camera (required)
-            if (!Memory.TryReadPtr(_eftCameraManagerInstance + Offsets.EFTCameraManager.Camera, out var fpsCameraRef, false))
+            if (!Memory.TryReadPtr(_eftCameraManagerInstance + ManagerCameraOffset(_eftCameraManagerInstance), out var fpsCameraRef, false))
                 return false;
 
             if (!TryReadObjectClassName(fpsCameraRef, out var name, 32)
@@ -506,7 +506,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             if (!_eftCameraManagerInstance.IsValidVirtualAddress())
                 return false;
 
-            if (!Memory.TryReadPtr(_eftCameraManagerInstance + Offsets.EFTCameraManager.OpticCameraManager, out var opticCameraManager, false))
+            if (!Memory.TryReadPtr(_eftCameraManagerInstance + ManagerOpticOffset(_eftCameraManagerInstance), out var opticCameraManager, false))
                 return false;
 
             if (!Memory.TryReadPtr(opticCameraManager + Offsets.OpticCameraManager.Camera, out var opticCameraRef, false))
@@ -533,14 +533,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 if (!_allCamerasAddr.IsValidVirtualAddress())
                     return false;
 
-                if (!Memory.TryReadPtr(_allCamerasAddr, out var allCamerasPtr, false))
-                    return false;
-
-                if (!Memory.TryReadPtr(allCamerasPtr + 0x0, out var itemsPtr, false) ||
-                    !Memory.TryReadValue<int>(allCamerasPtr + 0x8, out var count, false))
-                    return false;
-
-                if (!itemsPtr.IsValidVirtualAddress() || count <= 0 || count > 1024)
+                if (!TryReadCameraList(_allCamerasAddr, out var itemsPtr, out var count))
                     return false;
 
                 FindCamerasByName(itemsPtr, count, out _, out opticCamera);
@@ -565,14 +558,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 if (!_allCamerasAddr.IsValidVirtualAddress())
                     return false;
 
-                if (!Memory.TryReadPtr(_allCamerasAddr, out var allCamerasPtr, false))
-                    return false;
-
-                if (!Memory.TryReadPtr(allCamerasPtr + 0x0, out var itemsPtr, false) ||
-                    !Memory.TryReadValue<int>(allCamerasPtr + 0x8, out var count, false))
-                    return false;
-
-                if (!itemsPtr.IsValidVirtualAddress() || count <= 0 || count > 1024)
+                if (!TryReadCameraList(_allCamerasAddr, out var itemsPtr, out var count))
                     return false;
 
                 FindCamerasByName(itemsPtr, count, out fpsCamera, out opticCamera);
@@ -611,7 +597,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     continue;
 
                 // Component -> GameObject -> Name
-                if (!Memory.TryReadPtr(cameraPtr + GO_ObjectClass, out var gameObject, false))
+                if (!Memory.TryReadPtr(cameraPtr + Comp_GameObject, out var gameObject, false))
                     continue;
 
                 if (!Memory.TryReadPtr(gameObject + GO_Name, out var namePtr, false))
@@ -687,6 +673,18 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         /// <summary>
         /// Pattern scan to find EFT.CameraControl.CameraManager.Instance via GameAssembly.dll.
         /// </summary>
+        private const int CameraManagerTypeIndex = 0x347F;
+        private const uint CameraManagerMonoCamera = 0x38;
+        private const uint CameraManagerMonoOptic = 0x120;
+        private const uint CameraManagerRsCamera = 0xE0;
+        private const uint CameraManagerRsOptic = 0x80;
+
+        private static bool IsRsManager(ulong manager) =>
+            TryReadObjectClassName(manager, out var n, 48) && n!.Contains("Rs", StringComparison.Ordinal);
+
+        private static uint ManagerCameraOffset(ulong manager) => IsRsManager(manager) ? CameraManagerRsCamera : CameraManagerMonoCamera;
+        private static uint ManagerOpticOffset(ulong manager) => IsRsManager(manager) ? CameraManagerRsOptic : CameraManagerMonoOptic;
+
         private static ulong FindCameraManagerInstance()
         {
             try
@@ -694,6 +692,16 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 var gameAssemblyBase = Memory.GameAssemblyBase;
                 if (!gameAssemblyBase.IsValidVirtualAddress())
                     return 0;
+
+                if (Memory.TryReadPtr(gameAssemblyBase + Offsets.Special.TypeInfoTableRva, out var typeTable, false) &&
+                    Memory.TryReadPtr(typeTable + (ulong)CameraManagerTypeIndex * 8, out var cmClass, false) &&
+                    Memory.TryReadPtr(cmClass + Offsets.Il2CppClass.StaticFields, out var cmStatics, false) &&
+                    Memory.TryReadPtr(cmStatics, out var cmInstance, false) &&
+                    cmInstance.IsValidVirtualAddress())
+                {
+                    _eftCameraManagerClassPtr = cmClass;
+                    return cmInstance;
+                }
 
                 ulong methodAddr = gameAssemblyBase + Offsets.EFTCameraManager.GetInstance_RVA;
 
@@ -744,7 +752,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                         if (!Memory.TryReadPtr(staticFieldAddr, out var instancePtr, false))
                             continue;
 
-                        if (Memory.TryReadPtr(instancePtr + Offsets.EFTCameraManager.Camera, out var testCamera, false)
+                        if (Memory.TryReadPtr(instancePtr + CameraManagerMonoCamera, out var testCamera, false)
                             && testCamera.IsValidVirtualAddress())
                             return instancePtr;
                     }
@@ -769,7 +777,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             if (!Memory.TryReadPtr(staticFieldsPtr, out var instancePtr, false))
                 return false;
 
-            if (!Memory.TryReadPtr(instancePtr + Offsets.EFTCameraManager.Camera, out var testCamera, false))
+            if (!Memory.TryReadPtr(instancePtr + CameraManagerMonoCamera, out var testCamera, false))
                 return false;
 
             instance = instancePtr;
@@ -810,16 +818,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 if (!resolved.IsValidVirtualAddress())
                     continue;
 
-                if (!Memory.TryReadPtr(resolved, out var listPtr, false))
-                    continue;
-
-                if (!Memory.TryReadPtr(listPtr, out var items, false))
-                    continue;
-
-                if (!Memory.TryReadValue<int>(listPtr + 0x8, out var count, false))
-                    continue;
-
-                if (items.IsValidVirtualAddress() && count >= 0 && count < 1024)
+                if (TryReadCameraList(resolved, out _, out _))
                     return resolved;
             }
 
@@ -837,19 +836,46 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
 
         private static bool ValidateAllCamerasAddr(ulong addr)
         {
-            if (!addr.IsValidVirtualAddress())
+            return addr.IsValidVirtualAddress() && TryReadCameraList(addr, out _, out _);
+        }
+
+        private const int MaxCameraCount = 1024;
+
+        /// <summary>
+        /// Reads the AllCameras list header. Unity's native dynamic array keeps its live count at +0x10
+        /// (+0x8 is allocator metadata that can look like a plausible count), so the indirect container
+        /// prefers +0x10, then falls back to the +0x8 layouts and finally to the global used directly.
+        /// </summary>
+        private static bool TryReadCameraList(ulong global, out ulong items, out int count)
+        {
+            items = 0;
+            count = 0;
+
+            if (Memory.TryReadPtr(global, out var indirect, false) && indirect != global &&
+                TryReadCameraListContainer(indirect, preferNativeCount: true, out items, out count))
+                return true;
+
+            return TryReadCameraListContainer(global, preferNativeCount: false, out items, out count);
+        }
+
+        private static bool TryReadCameraListContainer(ulong container, bool preferNativeCount, out ulong items, out int count)
+        {
+            items = 0;
+            count = 0;
+
+            if (!Memory.TryReadPtr(container, out var itemsPtr, false))
                 return false;
 
-            if (!Memory.TryReadPtr(addr, out var listPtr, false))
+            bool count32Ok = Memory.TryReadValue<int>(container + 0x8, out var count32, false) && count32 > 0 && count32 <= MaxCameraCount;
+            bool nativeOk = Memory.TryReadValue<ulong>(container + 0x10, out var native, false) && native > 0 && native <= MaxCameraCount;
+            if (!count32Ok && !nativeOk)
                 return false;
 
-            if (!Memory.TryReadPtr(listPtr, out var items, false))
-                return false;
-
-            if (!Memory.TryReadValue<int>(listPtr + 0x8, out var count, false))
-                return false;
-
-            return items.IsValidVirtualAddress() && count >= 0 && count < 1024;
+            items = itemsPtr;
+            count = preferNativeCount && nativeOk ? (int)native
+                  : count32Ok ? count32
+                  : (int)native;
+            return true;
         }
 
         #endregion

@@ -226,6 +226,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
 
         #region Factory
 
+        private static readonly TimeSpan RaidStartMinWait = TimeSpan.FromSeconds(15);
+
         /// <summary>
         /// Resolves a live LocalGameWorld via IL2CPP direct path (primary) or GOM scan (fallback),
         /// validates it is a real in-progress raid (not a stale post-raid GameWorld),
@@ -235,9 +237,15 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         public static LocalGameWorld Create(CancellationToken ct)
         {
             // Wait for post-raid cooldown before scanning for a new GameWorld
+            var waitedSw = Stopwatch.StartNew();
             WaitForCooldown(ct);
 
             var processCheckSw = Stopwatch.StartNew();
+
+            // True when we watched a raid begin rather than attaching mid-raid: either the GameWorld was seen
+            // before the player spawned, or the radar had to wait a while for a GameWorld to appear (lobby/queue).
+            // Only then is spawn-time squad grouping meaningful.
+            bool sawRaidLoading = false;
 
             while (true)
             {
@@ -278,6 +286,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     if (!Memory.TryReadPtr(gameWorld + Offsets.ClientLocalGameWorld.MainPlayer, out var mainPlayerPtr, false)
                         || mainPlayerPtr == 0)
                     {
+                        sawRaidLoading = true;
                         Log.WriteRateLimited(AppLogLevel.Info, "gw_search", TimeSpan.FromSeconds(5),
                             "[LocalGameWorld] GameWorld found but no MainPlayer yet — waiting for raid...");
                         Thread.Sleep(500);
@@ -290,6 +299,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     // Validate BEFORE constructing the instance (which spawns workers).
                     if (!IsLocalPlayerInRaid(gameWorld))
                     {
+                        sawRaidLoading = true;
                         Log.WriteRateLimited(AppLogLevel.Debug, "gw_noraid", TimeSpan.FromSeconds(5),
                             "[LocalGameWorld] GameWorld found but player data not ready — waiting...");
                         Thread.Sleep(500);
@@ -329,7 +339,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     MatchingProgressResolver.NotifyRaidStarted();
 
                     Log.WriteLine($"[LocalGameWorld] Found live GameWorld @ 0x{gameWorld:X}, map = '{mapId}'");
-                    return new LocalGameWorld(gameWorld, mapId, ct);
+                    return new LocalGameWorld(gameWorld, mapId, ct,
+                        sawRaidLoading || waitedSw.Elapsed > RaidStartMinWait);
                 }
                 catch (Memory.GameNotRunningException)
                 {
@@ -344,14 +355,14 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             }
         }
 
-        private LocalGameWorld(ulong gameWorldBase, string mapId, CancellationToken ct)
+        private LocalGameWorld(ulong gameWorldBase, string mapId, CancellationToken ct, bool raidStartObserved)
         {
             _base = gameWorldBase;
             MapID = mapId;
             _ct = ct;
             IsHideout = mapId.Equals(HideoutMapID, StringComparison.OrdinalIgnoreCase);
 
-            _registeredPlayers = new RegisteredPlayers(gameWorldBase, mapId);
+            _registeredPlayers = new RegisteredPlayers(gameWorldBase, mapId, raidStartObserved);
             _lootManager = new LootManager(gameWorldBase);
             _interactablesManager = new InteractablesManager(gameWorldBase);
             _explosivesManager = new ExplosivesManager(gameWorldBase);
@@ -1238,7 +1249,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             // Walk: GameObject → ComponentArray → entry[1].Component → ObjectClass
             if (!Memory.TryReadPtr(gameObject + GO_Components, out var compArray, false)) return 0;
             if (!Memory.TryReadPtr(compArray + 0x18, out var component, false)) return 0;
-            if (!Memory.TryReadPtr(component + Comp_ObjectClass, out var objectClass, false)) return 0;
+            if (!Memory.TryReadPtr(component + 0x10, out var objectClass, false)) return 0;
 
             return objectClass;
         }

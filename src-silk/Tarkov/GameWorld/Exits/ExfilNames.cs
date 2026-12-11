@@ -103,6 +103,13 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Exits
                     ["Emercom Checkpoint"] = "Emercom Checkpoint",
                     ["Railway Exfil"] = "Railway Exfil",
                     ["Scav Camp (Co-Op)"] = "Scav Camp (Co-Op)",
+                    ["ex_interchange_coop_basement"] = "Scav Camp (Co-Op)",
+                    ["ex_interchange_pmc_saferoom"] = "Saferoom Exfil",
+                    ["ex_interchange_pmc_emercom"] = "Emercom Checkpoint",
+                    ["ex_interchange_pmc_railway"] = "Railway Exfil",
+                    ["ex_interchange_pmc_auto"] = "Power Station V-Ex",
+                    ["ex_interchange_pmc_sniper"] = "Path to River (Flare)",
+                    ["interchange_secret_extraction"] = "Secret Extraction (Secret)",
                 }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
 
                 ["factory4_day"] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -140,6 +147,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Exits
                     ["ex_customs_secret_voron_boat"] = "Smuggler's Boat",
                     ["customs_secret_voron_boat"] = "Smugglers' Boat (Secret)",
                     ["customs_secret_voron_bunker"] = "Smugglers' Bunker (ZB-1012) (Secret)",
+                    ["ex_customs_secret_voron_bunker"] = "Smugglers' Bunker (ZB-1012) (Secret)",
                     ["ex_customs_coop_boiler"] = "Boiler Room Basement (Co-op)",
                     ["ex_customs_pmc_flare"] = "Railroad Passage (Flare)",
                     ["ex_customs_scav_rail_milbase"] = "Railroad to Military Base",

@@ -37,7 +37,7 @@ namespace SDK
         public readonly partial struct GameWorld
         {
             public static uint GameDateTime = 0xD8;
-            public static uint SynchronizableObjectLogicProcessor = 0x248;
+            public static uint SynchronizableObjectLogicProcessor = 0x278;
         }
         public readonly partial struct ClientLocalGameWorld
         {
@@ -243,22 +243,22 @@ namespace SDK
             public static uint ProceduralWeaponAnimation = 0x3C0;
             public static uint _animators = 0x648;
             public static uint EnabledAnimators = 0x678;
-            public static uint Corpse = 0x728;
-            public static uint Location = 0x928;
+            public static uint Corpse = 0x810;
+            public static uint Location = 0xA18;
             public static uint InteractableObject = 0x890;
-            public static uint Profile = 0x9C0;
+            public static uint Profile = 0xAB0;
             public static uint Physical = 0x9D8;
             public static uint AIData = 0x948;
             public static uint _healthController = 0xA20;
-            public static uint _inventoryController = 0xA38;
-            public static uint _handsController = 0xA40;
-            public static uint _playerLookRaycastTransform = 0xAE0;
+            public static uint _inventoryController = 0xB28;
+            public static uint _handsController = 0xB30;
+            public static uint _playerLookRaycastTransform = 0xBE0;
             public static uint InteractionRayOriginOnStartOperation = 0xA24;
             public static uint InteractionRayDirectionOnStartOperation = 0xA30;
             public static uint IsYourPlayer = 0xA91;
             public static uint VoipID = 0x8F8;
             public static uint Id = 0x900;
-            public static uint GameWorld = 0x690;
+            public static uint GameWorld = 0x778;
         }
         public readonly partial struct ObservedPlayerView
         {
@@ -287,7 +287,7 @@ namespace SDK
         public readonly partial struct ObservedMovementController
         {
             public static uint Rotation = 0x28;
-            public static uint Velocity = 0xF8;
+            public static uint Velocity = 0x30;
         }
         public readonly partial struct ObservedHandsController
         {
@@ -380,7 +380,7 @@ namespace SDK
             public static uint Skills = 0x80;
             public static uint TaskConditionCounters = 0x90;
             public static uint QuestsData = 0x98;
-            public static uint WishlistManager = 0x130;
+            public static uint WishlistManager = 0x138;
             public static uint Stats = 0x148;
         }
         public readonly partial struct WishlistManager
@@ -439,7 +439,7 @@ namespace SDK
         }
         public readonly partial struct FirearmController
         {
-            public static uint Fireport = 0x150;
+            public static uint Fireport = 0x160;
             public static uint TotalCenterOfImpact = 0xF0;
             public static uint WeaponLn = 0x100;
         }
@@ -535,7 +535,7 @@ namespace SDK
         }
         public readonly partial struct InteractiveLootItem
         {
-            public static uint Item = 0xF0;
+            public static uint Item = 0x100;
         }
         public readonly partial struct DizSkinningSkeleton
         {
@@ -543,8 +543,8 @@ namespace SDK
         }
         public readonly partial struct LootableContainer
         {
-            public static uint InteractingPlayer = 0x160;
-            public static uint ItemOwner = 0x178;
+            public static uint InteractingPlayer = 0x180;
+            public static uint ItemOwner = 0x198;
             public static uint Template = 0x170;
         }
         public readonly partial struct LootableContainerItemOwner
@@ -576,7 +576,7 @@ namespace SDK
         {
             public static uint FireMode = 0xA0;
             public static uint Chambers = 0xB0;
-            public static uint _magSlotCache = 0xC8;
+            public static uint _magSlotCache = 0xD8;
         }
         public readonly partial struct LevelSettings
         {
@@ -685,7 +685,7 @@ namespace SDK
         }
         public readonly partial struct PlayerBody
         {
-            public static uint SkeletonRootJoint = 0x30;
+            public static uint SkeletonRootJoint = 0x40;
             public static uint BodySkins = 0x58;
             public static uint _bodyRenderers = 0x68;
             public static uint SlotViews = 0x90;
@@ -735,7 +735,7 @@ namespace SDK
         {
             public static uint OpticCameraManager = 0x10;
             public static uint Camera = 0x70;
-            public static uint GetInstance_RVA = 0x3F151A0;
+            public static uint GetInstance_RVA = 0x1DDCBD0;
         }
         public readonly partial struct SightComponent
         {
@@ -764,14 +764,14 @@ namespace SDK
         }
         public readonly partial struct Special
         {
-            public static ulong TypeInfoTableRva = 0x5ACCD98;
+            public static ulong TypeInfoTableRva = 0x75E1488;
             public static uint EFTHardSettings_TypeIndex = 225;
             public static uint GPUInstancerManager_TypeIndex = 4920;
             public static uint WeatherController_TypeIndex = 10112;
             public static uint GlobalConfiguration_TypeIndex = 6409;
             public static uint MatchingProgress_TypeIndex = 15360;
             public static uint MatchingProgressView_TypeIndex = 15363;
-            public static uint GamePlayerOwner_TypeIndex = 8574;
+            public static uint GamePlayerOwner_TypeIndex = 8472;
             public static uint TarkovApplication_TypeIndex = 7967;
             public static uint HideoutArea_TypeIndex = 9178;
             public static uint HideoutController_TypeIndex = 9189;
@@ -779,24 +779,24 @@ namespace SDK
         }
         public readonly partial struct MatchingProgress
         {
-            public const uint StatusUpdateEvent = 0x10;
-            public const uint MatchingProgressChangedEvent = 0x18;
-            public const uint CurrentStage = 0x20;
-            public const uint CurrentStageGroup = 0x24;
-            public const uint CurrentStageProgress = 0x28;
-            public const uint EstimateTime = 0x30;
-            public const uint StartTime = 0x38;
-            public const uint IsAbortAvailable = 0x40;
-            public const uint BlockAbortAbilityDurationSeconds = 0x44;
-            public const uint ShowAbortConfirmationPopup = 0x48;
-            public const uint IsMatchingAbortRequested = 0x49;
+            public static uint StatusUpdateEvent = 0x10;
+            public static uint MatchingProgressChangedEvent = 0x18;
+            public static uint CurrentStage = 0x20;
+            public static uint CurrentStageGroup = 0x24;
+            public static uint CurrentStageProgress = 0x28;
+            public static uint EstimateTime = 0x30;
+            public static uint StartTime = 0x38;
+            public static uint IsAbortAvailable = 0x40;
+            public static uint BlockAbortAbilityDurationSeconds = 0x44;
+            public static uint ShowAbortConfirmationPopup = 0x48;
+            public static uint IsMatchingAbortRequested = 0x49;
             public const uint LastMemorizedDelayedStage = 0x4C;
             public const uint LastMemorizedDelayedStageProgress = 0x54;
-            public const uint CanProcessServerStages = 0x5C;
+            public static uint CanProcessServerStages = 0x5C;
         }
         public readonly partial struct MatchingProgressView
         {
-            public const uint _matchingProgress = 0x130;
+            public static uint _matchingProgress = 0x130;
             public const uint _lastUpdateTime = 0x138;
             public const uint _matchingWarningType = 0x148;
             public const uint _matchingWarningType_hasValue = 0x14C;
@@ -815,7 +815,7 @@ namespace SDK
             public const uint Namespace = 0x18;
             public const uint Parent = 0x58;
             public const uint Fields = 0x80;
-            public const uint StaticFields = 0xB8;
+            public const uint StaticFields = 0xA0;
             public const uint Methods = 0x98;
             public const uint MethodCount = 0x120;
             public const uint FieldCount = 0x124;

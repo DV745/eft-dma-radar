@@ -27,7 +27,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 string name;
                 int sideRaw;
                 PlayerType type;
-
+                bool aiRolePending = false;
                 if (isObserved)
                 {
 
@@ -39,13 +39,24 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                         var isAI = Memory.ReadValue<bool>(playerBase + Offsets.ObservedPlayerView.IsAI, false);
                         if (isAI)
                         {
-                            // AI scav — identify by voice line
-                            var voicePtr = Memory.ReadPtr(playerBase + Offsets.ObservedPlayerView.Voice, false);
-                            var voice = Memory.ReadUnityString(voicePtr, 64, false);
-                            var role = GetInitialAIRole(voice);
-                            name = role.Name;
-                            type = role.Type;
-                            Log.Write(AppLogLevel.Debug, $"[RegisteredPlayers]   AI scav: voice='{voice ?? "<null>"}' → {role.Name} ({role.Type})");
+                            // AI scav — identify by voice line. An unreadable voice must not fail the
+                            // whole entry: publish as a generic scav and retry the role later.
+                            if (Memory.TryReadPtr(playerBase + Offsets.ObservedPlayerView.Voice, out var voicePtr, false)
+                                && Memory.TryReadUnityString(voicePtr, out var voice, 64, false)
+                                && !string.IsNullOrEmpty(voice))
+                            {
+                                var role = GetInitialAIRole(voice);
+                                name = role.Name;
+                                type = role.Type;
+                                Log.Write(AppLogLevel.Debug, $"[RegisteredPlayers]   AI scav: voice='{voice}' → {role.Name} ({role.Type})");
+                            }
+                            else
+                            {
+                                name = "Scav";
+                                type = PlayerType.AIScav;
+                                aiRolePending = true;
+                                Log.Write(AppLogLevel.Debug, "[RegisteredPlayers]   AI scav: voice unreadable — role will be retried");
+                            }
                         }
                         else
                         {
@@ -148,6 +159,11 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 // Trigger an early group ID re-check for all players (local and observed) so
                 // teammate promotion fires quickly even if the group GUID wasn't ready at spawn.
                 entry.NextGroupRefresh = now.AddSeconds(2.0);
+                if (aiRolePending)
+                {
+                    entry.AiRolePending = true;
+                    entry.NextAiRoleRefresh = now.AddSeconds(AiRoleRetryIntervalSec);
+                }
 
                 // ObservedHealthController resolution is DEFERRED off the registration-critical path.
                 // It is a 3-hop DMA chain that previously ran for every newly discovered observed
@@ -181,6 +197,32 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     $"[RegisteredPlayers] CreatePlayerEntry FAILED 0x{playerBase:X} isLocal={isLocal}: {ex.Message}");
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Retries voice-line role resolution for an observed AI that was published as a generic scav.
+        /// </summary>
+        private void TryRefreshAiRole(PlayerEntry entry)
+        {
+            entry.NextAiRoleRefresh = DateTime.UtcNow.AddSeconds(AiRoleRetryIntervalSec);
+
+            // Something else already reclassified this player — stop retrying.
+            if (entry.Player.Type != PlayerType.AIScav)
+            {
+                entry.AiRolePending = false;
+                return;
+            }
+
+            if (!Memory.TryReadPtr(entry.Base + Offsets.ObservedPlayerView.Voice, out var voicePtr, false)
+                || !Memory.TryReadUnityString(voicePtr, out var voice, 64, false)
+                || string.IsNullOrEmpty(voice))
+                return;
+
+            var role = GetInitialAIRole(voice);
+            entry.Player.Name = role.Name;
+            entry.Player.Type = role.Type;
+            entry.AiRolePending = false;
+            Log.WriteLine($"[RegisteredPlayers] AI role resolved late @ 0x{entry.Base:X}: voice='{voice}' → {role.Name} ({role.Type})");
         }
 
         /// <summary>
@@ -337,12 +379,16 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
             try
             {
                 var grpIdPtr = Memory.ReadPtr(playerBase + Offsets.ObservedPlayerView.GroupID, false);
-                if (!grpIdPtr.IsValidVirtualAddress()) return -1;
+                if (!grpIdPtr.IsValidVirtualAddress())
+                    return -1;
                 var guid = Memory.ReadUnityString(grpIdPtr, 64, false);
                 if (string.IsNullOrEmpty(guid)) return -1;
                 return _groupManager.GetGroup(guid);
             }
-            catch { return -1; }
+            catch
+            {
+                return -1;
+            }
         }
 
         /// <summary>
@@ -356,12 +402,16 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 var profilePtr = Memory.ReadPtr(playerBase + Offsets.Player.Profile, false);
                 var infoPtr = Memory.ReadPtr(profilePtr + Offsets.Profile.Info, false);
                 var grpIdPtr = Memory.ReadPtr(infoPtr + Offsets.PlayerInfo.GroupId, false);
-                if (!grpIdPtr.IsValidVirtualAddress()) return -1;
+                if (!grpIdPtr.IsValidVirtualAddress())
+                    return -1;
                 var guid = Memory.ReadUnityString(grpIdPtr, 64, false);
                 if (string.IsNullOrEmpty(guid)) return -1;
                 return _groupManager.GetGroup(guid);
             }
-            catch { return -1; }
+            catch
+            {
+                return -1;
+            }
         }
 
         /// <summary>Maps excluded from spawn-group labeling (small maps where proximity grouping is noise).</summary>
