@@ -1,4 +1,5 @@
 using eft_dma_radar.Silk.Tarkov.Unity;
+using eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins;
 using VmmSharpEx;
 using VmmSharpEx.Options;
 
@@ -621,10 +622,10 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                             {
                                 entry.Player.NetworkGroupID = ReadObservedNetworkGroupID(entry.Base);
                             }
-                            else if (entry.Player.IsLocalPlayer)
+                            else
                             {
-                                // Re-read local player's group ID — it may be -1 at discovery time
-                                // if the group GUID hadn't been populated in memory yet.
+                                // Read the profile group ID for local and remote ClientPlayer objects.
+                                // It may be -1 at discovery time if the GUID hasn't populated yet.
                                 entry.Player.NetworkGroupID = ReadLocalNetworkGroupID(entry.Base);
                             }
 
@@ -633,12 +634,13 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                             // (when solo players move near each other during the raid).
                             // Proximity fallback is only reliable during initial discovery (Discovery.cs).
                             var lp = LocalPlayer;
-                            if (entry.IsObserved && lp is Player.LocalPlayer localLp &&
-                                entry.Player.Type is PlayerType.USEC or PlayerType.BEAR &&
+                            if (!entry.Player.IsLocalPlayer && lp is Player.LocalPlayer localLp &&
+                                IsNetworkTeammateCandidate(entry.Player.Type) &&
                                 !entry.Player.IsManualTeammate &&
+                                !entry.Player.IsTeammateSuppressed &&
                                 IsLocalSquadMember(entry.Player, localLp, allowProximityFallback: false))
                             {
-                                entry.Player.Type = PlayerType.Teammate;
+                                TeammatesManager.PromoteAutomatically(entry.Player);
                                 Log.WriteLine($"[RegisteredPlayers] Late-promoted '{entry.Player.Name}' to Teammate (group={entry.Player.NetworkGroupID})");
                             }
                         }
@@ -770,13 +772,6 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 return;
             }
 
-            // A real group id exists - the normal NetworkGroupID matching handles teammates.
-            if (lp.NetworkGroupID != -1)
-            {
-                _spawnTeamPassDone = true;
-                return;
-            }
-
             if (_players.Count < SpawnTeamMinPlayers)
                 return;
 
@@ -823,9 +818,11 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     continue;
                 if (p.Type is PlayerType.USEC or PlayerType.BEAR && !p.IsManualTeammate)
                 {
-                    p.Type = PlayerType.Teammate;
-                    promoted++;
-                    Log.WriteLine($"[RegisteredPlayers] Spawn-group teammate: '{p.Name}' ({MathF.Sqrt(Vector3.DistanceSquared(p.Position, lp.Position)):F0}m)");
+                    if (TeammatesManager.PromoteAutomatically(p))
+                    {
+                        promoted++;
+                        Log.WriteLine($"[RegisteredPlayers] Spawn-group teammate: '{p.Name}' ({MathF.Sqrt(Vector3.DistanceSquared(p.Position, lp.Position)):F0}m)");
+                    }
                 }
             }
 

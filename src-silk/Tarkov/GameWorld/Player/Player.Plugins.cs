@@ -49,11 +49,17 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Player
         /// <summary>True when flagged as a manually-marked teammate via <see cref="TeammatesManager"/>.</summary>
         public bool IsManualTeammate { get; set; }
 
-        /// <summary>
-        /// The player's original <see cref="PlayerType"/> before being marked as a manual teammate.
-        /// Null when not currently flagged.
-        /// </summary>
+        /// <summary>Player type restored when the manual teammate flag is removed.</summary>
+        internal PlayerType? ManualTeammateOriginalType { get; set; }
+
+        /// <summary>Original type retained by other player plugins such as GuardManager.</summary>
         internal PlayerType? OriginalType { get; set; }
+
+        /// <summary>Player type restored when an automatic teammate assignment is removed.</summary>
+        internal PlayerType? TeammateOriginalType { get; set; }
+
+        /// <summary>Prevents automatic group matching from re-adding a manually removed teammate.</summary>
+        internal bool IsTeammateSuppressed { get; set; }
 
         #endregion
 

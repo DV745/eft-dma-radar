@@ -1,5 +1,6 @@
 using eft_dma_radar.Silk.UI.Panels;
 using eft_dma_radar.Silk.UI.Widgets;
+using eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins;
 using ImGuiNET;
 using Silk.NET.Input;
 using Silk.NET.Maths;
@@ -14,6 +15,13 @@ namespace eft_dma_radar.Silk.UI
         {
             if (!InRaid)
                 return;
+
+            if (button == MouseButton.Right)
+            {
+                if (!ImGui.GetIO().WantCaptureMouse && _mouseOverPlayer is { } player)
+                    TeammatesManager.Toggle(player);
+                return;
+            }
 
             var pos = new Vector2(mouse.Position.X, mouse.Position.Y);
             var sScale = UIScale;

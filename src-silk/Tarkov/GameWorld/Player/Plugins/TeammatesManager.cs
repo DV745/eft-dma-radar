@@ -5,9 +5,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins
     /// <see cref="PlayerType.Teammate"/> and their original classification, remembering the previous
     /// type so it can be restored on untag.
     ///
-    /// WPF uses a full <c>TeammatesWorker</c> with per-raid persistence; Silk keeps this session-only
-    /// (matches the lifetime of <see cref="RegisteredPlayers"/>). No persistence, no hotkey worker —
-    /// callers (UI / hotkey handler) invoke <see cref="Toggle"/> directly.
+    /// Manual teammate tags last for the current raid and are cleared when its world is disposed.
     /// </summary>
     internal static class TeammatesManager
     {
@@ -17,25 +15,46 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins
         /// </summary>
         public static bool Toggle(Player? player)
         {
-            if (player is null || player.IsLocalPlayer || !player.IsAlive)
+            if (player is null || player.IsLocalPlayer || !player.IsAlive || !player.IsHuman)
                 return false;
 
             if (player.IsManualTeammate)
             {
-                // Restore
-                if (player.OriginalType is { } original)
+                if (player.ManualTeammateOriginalType is { } original)
                     player.Type = original;
                 player.IsManualTeammate = false;
-                player.OriginalType = null;
+                player.ManualTeammateOriginalType = null;
+                player.IsTeammateSuppressed = true;
                 Log.WriteLine($"[TeammatesManager] Removed teammate flag from '{player.Name}'.");
                 return false;
             }
 
+            if (player.Type == PlayerType.Teammate)
+            {
+                if (player.TeammateOriginalType is { } original)
+                    player.Type = original;
+                player.TeammateOriginalType = null;
+                player.IsTeammateSuppressed = true;
+                Log.WriteLine($"[TeammatesManager] Removed automatic teammate flag from '{player.Name}'.");
+                return false;
+            }
+
             // Flag as teammate
-            player.OriginalType ??= player.Type;
+            player.ManualTeammateOriginalType = player.Type;
             player.Type = PlayerType.Teammate;
             player.IsManualTeammate = true;
+            player.IsTeammateSuppressed = false;
             Log.WriteLine($"[TeammatesManager] Flagged '{player.Name}' as teammate.");
+            return true;
+        }
+
+        public static bool PromoteAutomatically(Player player)
+        {
+            if (player.IsTeammateSuppressed || player.Type == PlayerType.Teammate)
+                return false;
+
+            player.TeammateOriginalType = player.Type;
+            player.Type = PlayerType.Teammate;
             return true;
         }
 
@@ -47,12 +66,18 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins
         {
             foreach (var p in players)
             {
-                if (p is null || !p.IsManualTeammate)
+                if (p is null)
                     continue;
-                if (p.OriginalType is { } original)
+
+                if (p.IsManualTeammate && p.ManualTeammateOriginalType is { } original)
                     p.Type = original;
                 p.IsManualTeammate = false;
-                p.OriginalType = null;
+                p.ManualTeammateOriginalType = null;
+
+                if (p.Type == PlayerType.Teammate && p.TeammateOriginalType is { } automaticOriginal)
+                    p.Type = automaticOriginal;
+                p.TeammateOriginalType = null;
+                p.IsTeammateSuppressed = false;
             }
         }
     }

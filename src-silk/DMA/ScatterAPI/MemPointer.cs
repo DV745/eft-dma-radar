@@ -5,7 +5,9 @@ namespace eft_dma_radar.Silk.DMA.ScatterAPI
     /// </summary>
     public readonly struct MemPointer
     {
-        public static implicit operator MemPointer(ulong x) => x;
+        private MemPointer(ulong pointer) => _pointer = pointer;
+
+        public static implicit operator MemPointer(ulong x) => new(x);
         public static implicit operator ulong(MemPointer x) => x._pointer;
 
 #pragma warning disable CS0649

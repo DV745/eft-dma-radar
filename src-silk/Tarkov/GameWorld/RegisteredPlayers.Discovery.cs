@@ -1,5 +1,6 @@
 using eft_dma_radar.Silk.Tarkov.Unity;
 using eft_dma_radar.Silk.Tarkov.Unity.IL2CPP;
+using eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins;
 using System.Collections.Frozen;
 using static eft_dma_radar.Silk.Tarkov.Unity.UnityOffsets;
 using static SDK.Offsets;
@@ -107,7 +108,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 {
                     if (isObserved)
                         player.NetworkGroupID = ReadObservedNetworkGroupID(playerBase);
-                    // (ClientPlayer / non-observed remote players don't expose a group GUID)
+                    else
+                        player.NetworkGroupID = ReadLocalNetworkGroupID(playerBase);
                 }
                 else
                 {
@@ -115,8 +117,9 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                     player.NetworkGroupID = ReadLocalNetworkGroupID(playerBase);
                 }
 
-                // Promote observed PMC to Teammate when they share our network group OR spawn nearby
-                if (!isLocal && isObserved && (type == PlayerType.USEC || type == PlayerType.BEAR))
+                // Promote observed squad members when they share our network group OR spawn nearby.
+                // SpecialPlayer/Streamer can still be a PMC, so a confirmed group match takes priority.
+                if (!isLocal && IsNetworkTeammateCandidate(type))
                 {
                     var localPlayer = LocalPlayer;
                     if (localPlayer is LocalPlayer lp)
@@ -126,8 +129,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                         bool allowProximity = lp.GroupID != -1;
                         if (IsLocalSquadMember(player, lp, allowProximity))
                         {
-                            player.Type = PlayerType.Teammate;
-                            type = PlayerType.Teammate;
+                            if (eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins.TeammatesManager.PromoteAutomatically(player))
+                                type = PlayerType.Teammate;
                         }
                     }
                 }
@@ -231,7 +234,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
         /// </summary>
         private static void CheckWatchlist(Player.Player player)
         {
-            if (player.Type is PlayerType.SpecialPlayer or PlayerType.Streamer)
+            if (player.Type is PlayerType.SpecialPlayer or PlayerType.Streamer or PlayerType.Teammate)
                 return; // already flagged
 
             var match = Memory.PlayerWatchlist.Lookup(player.AccountId);
@@ -241,6 +244,9 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
                 Log.WriteLine($"[RegisteredPlayers] Watchlist match: {player.Name} → SpecialPlayer (reason: {match.Reason})");
             }
         }
+
+        private static bool IsNetworkTeammateCandidate(PlayerType type) =>
+            type is PlayerType.USEC or PlayerType.BEAR or PlayerType.SpecialPlayer or PlayerType.Streamer;
 
         #endregion
 

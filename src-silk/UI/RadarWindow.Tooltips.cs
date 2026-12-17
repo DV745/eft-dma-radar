@@ -110,6 +110,9 @@ namespace eft_dma_radar.Silk.UI
             // Distance
             _tooltipLines.Add(($"Distance: {dist}m", SKPaints.TooltipLabel));
 
+            if (!player.IsLocalPlayer && player.IsHuman)
+                _tooltipLines.Add(("Right-click to add/remove teammate", SKPaints.TooltipLabel));
+
             // In hands
             if (player.HandsReady && player.InHandsItem is not null)
             {

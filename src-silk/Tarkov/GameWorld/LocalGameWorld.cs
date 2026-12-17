@@ -2,6 +2,7 @@ using eft_dma_radar.Silk.Misc.Workers;
 using eft_dma_radar.Silk.Tarkov.GameWorld.Btr;
 using eft_dma_radar.Silk.Tarkov.GameWorld.Explosives;
 using eft_dma_radar.Silk.Tarkov.GameWorld.Interactables;
+using eft_dma_radar.Silk.Tarkov.GameWorld.Player.Plugins;
 using eft_dma_radar.Silk.Tarkov.Unity;
 using eft_dma_radar.Silk.Tarkov.Unity.IL2CPP;
 using Switch = eft_dma_radar.Silk.Tarkov.GameWorld.Interactables.Switch;
@@ -498,6 +499,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld
 
             MatchingProgressResolver.Reset();
             DogtagCache.Clear();
+            TeammatesManager.Reset(_registeredPlayers);
             Memory.PlayerHistory.Reset(); // Clear per-raid dedup tracking (entries persist)
             Player.Plugins.PlayerListManager.Reset();
         }
