@@ -52,8 +52,8 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
                 return;
             }
 
-            // Read and cache transform hierarchy
-            var ti = Memory.ReadPtrChain(baseAddr, TransformChain, false);
+            // Resolve either the native TransformAccess pointer or its component wrapper.
+            var ti = ResolveTransformInternal(baseAddr);
 
             var hierarchy = Memory.ReadValue<ulong>(ti + TransformAccess.HierarchyOffset, false);
             if (!Extensions.IsValidVirtualAddress(hierarchy))
@@ -96,7 +96,10 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
                 Name = rawName;
             }
 
-            EffectiveDistance = !string.IsNullOrEmpty(Name) && EffectiveDistances.TryGetValue(Name, out float dist)
+            var effectiveDistanceName = Name.EndsWith(" (SHORT)", StringComparison.OrdinalIgnoreCase)
+                ? Name[..^" (SHORT)".Length]
+                : Name;
+            EffectiveDistance = EffectiveDistances.TryGetValue(effectiveDistanceName, out float dist)
                 ? dist
                 : 0f;
 
@@ -147,6 +150,7 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
             const float size = 5f;
             canvas.DrawCircle(point, size, SKPaints.ShapeBorder);
             canvas.DrawCircle(point, size, fillPaint);
+            canvas.DrawCircle(point, 15f, SKPaints.PaintExplosivesMarkerRadius);
 
             // Blast radius circle
             if (EffectiveDistance > 0)
@@ -171,6 +175,33 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
             var distPt = new SKPoint(point.X - distWidth / 2f, point.Y + 16f);
             canvas.DrawText(distText, distPt, SKTextAlign.Left, SKPaints.FontRegular11, SKPaints.TextShadow);
             canvas.DrawText(distText, distPt, SKTextAlign.Left, SKPaints.FontRegular11, textPaint);
+        }
+
+        private static ulong ResolveTransformInternal(ulong baseAddr)
+        {
+            var componentChain = TransformChain.AsSpan(0, TransformChain.Length - 1);
+            if (!Memory.TryReadPtrChain(baseAddr, componentChain, out var transformComponent, false))
+                throw new InvalidOperationException("Unable to resolve grenade Transform component");
+
+            if (Memory.TryReadPtr(transformComponent + Comp_ObjectClass, out var nativeTransform, false) &&
+                IsNativeTransform(nativeTransform))
+            {
+                return nativeTransform;
+            }
+
+            if (IsNativeTransform(transformComponent))
+                return transformComponent;
+
+            throw new InvalidOperationException("Grenade Transform component is not a valid native transform");
+        }
+
+        private static bool IsNativeTransform(ulong candidate)
+        {
+            return Extensions.IsValidVirtualAddress(candidate) &&
+                   Memory.TryReadValue<ulong>(candidate + TransformAccess.HierarchyOffset, out var hierarchy, false) &&
+                   Extensions.IsValidVirtualAddress(hierarchy) &&
+                   Memory.TryReadValue<int>(candidate + TransformAccess.IndexOffset, out var index, false) &&
+                   index >= 0 && index < 128_000;
         }
 
         private void UpdatePositionDirect()

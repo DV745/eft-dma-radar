@@ -173,7 +173,11 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
                             var grenade = new Grenade(grenadeAddr, _explosives);
                             _explosives[grenadeAddr] = grenade;
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            Log.WriteRateLimited(AppLogLevel.Warning, $"grenade_discovery_{grenadeAddr:X}", TimeSpan.FromSeconds(10),
+                                $"[Explosives] Error discovering grenade 0x{grenadeAddr:X}: {ex.Message}");
+                        }
                     }
                 }
             }

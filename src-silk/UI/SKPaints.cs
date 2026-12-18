@@ -335,6 +335,15 @@ namespace eft_dma_radar.Silk.UI
             Style = SKPaintStyle.Stroke,
         };
 
+        /// <summary>Fixed-size warning ring around a grenade marker.</summary>
+        public static SKPaint PaintExplosivesMarkerRadius { get; } = new()
+        {
+            Color = new SKColor(255, 80, 40, 180),
+            StrokeWidth = 1.5f,
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+        };
+
         /// <summary>Tripwire line between endpoints — red stroke.</summary>
         public static SKPaint PaintTripwireLine { get; } = new()
         {
