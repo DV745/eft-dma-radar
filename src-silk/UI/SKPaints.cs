@@ -326,17 +326,8 @@ namespace eft_dma_radar.Silk.UI
         /// <summary>Explosive in-danger text — brighter red.</summary>
         public static SKPaint TextExplosivesDanger { get; } = NewTextPaint(new SKColor(255, 30, 30));
 
-        /// <summary>Grenade blast radius circle — translucent red stroke.</summary>
+        /// <summary>Grenade blast radius circle — uses the former marker-ring color.</summary>
         public static SKPaint PaintExplosivesRadius { get; } = new()
-        {
-            Color = new SKColor(255, 80, 40, 60),
-            StrokeWidth = 1.5f,
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-        };
-
-        /// <summary>Fixed-size warning ring around a grenade marker.</summary>
-        public static SKPaint PaintExplosivesMarkerRadius { get; } = new()
         {
             Color = new SKColor(255, 80, 40, 180),
             StrokeWidth = 1.5f,

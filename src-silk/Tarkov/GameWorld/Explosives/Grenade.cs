@@ -150,13 +150,14 @@ namespace eft_dma_radar.Silk.Tarkov.GameWorld.Explosives
             const float size = 5f;
             canvas.DrawCircle(point, size, SKPaints.ShapeBorder);
             canvas.DrawCircle(point, size, fillPaint);
-            canvas.DrawCircle(point, 15f, SKPaints.PaintExplosivesMarkerRadius);
 
-            // Blast radius circle
+            // Blast radius circle; enforce a small screen-space minimum so the ring remains
+            // visible when the map is zoomed out and the marker itself would cover it.
             if (EffectiveDistance > 0)
             {
                 float radiusUnscaled = EffectiveDistance * mapCfg.Scale * mapCfg.SvgScale;
                 float radius = radiusUnscaled * mapParams.XScale;
+                radius = MathF.Max(radius, size + 3f);
                 canvas.DrawCircle(point, radius, SKPaints.PaintExplosivesRadius);
             }
 
